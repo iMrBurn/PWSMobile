@@ -19,7 +19,7 @@
       <h1>PWS <span>MOBILE</span></h1>
     </div>
     <div class="topbar-actions">
-      <button class="pill-btn" id="advanceWeekBtn" title="Passer à la semaine suivante">+1 Sem.</button>
+      <button class="pill-btn" id="advanceWeekBtn">+1 Sem.</button>
       <button class="icon-btn" id="settingsBtn" aria-label="Paramètres">⚙</button>
     </div>
   </header>
@@ -30,23 +30,29 @@
       <div class="hero">
         <div class="eyebrow" id="fedAbbrBadge">PWS · DIRECTION</div>
         <h2 id="promotionTitle">Pro Wrestling Society</h2>
-        <p id="heroSub">Construis ton empire. Booke tes shows. Écris l'histoire.</p>
+        <p id="heroSub">Simule ta fédération comme sur PC : booking, contrats, diffuseurs TV et databases.</p>
         <div class="hero-bottom">
-          <span><span class="live-dot"></span> SAUVEGARDE <span id="saveState">ACTIVE</span></span>
+          <span><span class="live-dot"></span> DB : <span id="activeDbName">Défaut</span></span>
           <span id="championSummary">0 titre actif</span>
         </div>
       </div>
 
+      <div id="starterPackBanner" class="panel hidden" style="border-color:#632830;background:#241418">
+        <h3>Démarrer rapidement avec la Database PWS</h3>
+        <p class="muted">Charge instantanément 6 catcheurs sous contrat, 6 agents libres, 2 titres, des diffuseurs TV et des fédérations rivales.</p>
+        <button class="primary-btn full" id="loadStarterDbBtn">⚡ Charger l'univers de départ</button>
+      </div>
+
       <div class="stats-grid">
         <article class="stat"><span>ROSTER</span><strong id="wrestlerCount">0</strong><small>sous contrat</small></article>
-        <article class="stat"><span>SHOWS</span><strong id="showCount">0</strong><small>à venir</small></article>
-        <article class="stat"><span>TRÉSORERIE</span><strong id="balance">€100 000</strong><small id="lastNetCash">solde actuel</small></article>
+        <article class="stat"><span>DIFFUSEUR</span><strong id="broadcasterStat" style="font-size:15px">Aucun</strong><small id="tvPayStat">€0 / sem.</small></article>
+        <article class="stat"><span>TRÉSORERIE</span><strong id="balance">€100 000</strong><small>solde actuel</small></article>
         <article class="stat"><span>RÉPUTATION</span><strong id="reputation">50</strong><small>sur 100</small></article>
       </div>
 
       <div class="section-head">
-        <h3>Alertes & Promesses</h3>
-        <button class="text-btn" data-go="federation">Voir tout</button>
+        <h3>Alertes & Vestiaire</h3>
+        <button class="text-btn" data-go="universe">Univers</button>
       </div>
       <div id="dashboardAlerts" class="list"></div>
 
@@ -58,27 +64,28 @@
 
       <div class="section-head"><h3>Accès rapide</h3></div>
       <div class="quick-grid">
-        <button class="quick" data-go="roster"><b>＋</b><span>Recruter un talent</span></button>
-        <button class="quick" data-go="shows"><b>▣</b><span>Planifier un show</span></button>
+        <button class="quick" data-go="universe"><b>🌐</b><span>Agents libres</span></button>
+        <button class="quick" data-go="shows"><b>▣</b><span>Créer un show</span></button>
         <button class="quick" data-go="booking"><b>⚡</b><span>Booker la carte</span></button>
-        <button class="quick" data-go="universe"><b>★</b><span>Titres & Rivalités</span></button>
+        <button class="quick" data-go="federation"><b>📺</b><span>Contrats TV & DB</span></button>
       </div>
     </section>
 
     <!-- ROSTER -->
     <section id="roster" class="screen">
       <div class="page-heading">
-        <div><div class="eyebrow">TALENTS, CONTRATS & MORAL</div><h2>Roster</h2></div>
-        <button class="primary-btn" id="addWrestlerBtn">＋ Recruter</button>
+        <div><div class="eyebrow">TALENTS, STAFF & CONTRATS</div><h2>Roster</h2></div>
+        <button class="primary-btn" id="addWrestlerBtn">＋ Créer</button>
       </div>
       <div class="filter-row">
-        <input id="rosterSearch" class="search" placeholder="Rechercher nom, style, gimmick…" autocomplete="off">
+        <input id="rosterSearch" class="search" placeholder="Nom, style, rôle, gimmick…" autocomplete="off">
         <select id="rosterFilter" class="compact-select">
           <option value="all">Tous</option>
           <option value="Face">Faces</option>
           <option value="Heel">Heels</option>
           <option value="champ">Champions</option>
-          <option value="expiring">Contrat &lt; 4 sem.</option>
+          <option value="injured">Blessés</option>
+          <option value="expiring">Contrat &lt; 4s</option>
         </select>
       </div>
       <div id="rosterList" class="list"></div>
@@ -100,8 +107,8 @@
     <!-- BOOKING -->
     <section id="booking" class="screen">
       <div class="page-heading">
-        <div><div class="eyebrow">CARTE & SIMULATION</div><h2>Booking</h2></div>
-        <button class="secondary-btn" id="quickMatchBtn">⚡ Match rapide</button>
+        <div><div class="eyebrow">MOTEUR PWS · CARTE & ROAD AGENTS</div><h2>Booking</h2></div>
+        <button class="secondary-btn" id="quickMatchBtn">⚡ Exhibition</button>
       </div>
 
       <div class="panel">
@@ -113,14 +120,14 @@
 
       <div id="bookingWorkspace" class="hidden">
         <div class="section-head" style="margin-top:8px">
-          <h3>Carte du show (<span id="cardCount">0</span> segments)</h3>
-          <button class="primary-btn" id="addSegmentBtn">＋ Segment / Match</button>
+          <h3>Carte (<span id="cardCount">0</span> segments)</h3>
+          <button class="primary-btn" id="addSegmentBtn">＋ Match / Angle</button>
         </div>
         <div id="bookingCardList" class="list"></div>
 
         <div class="panel" style="margin-top:16px">
-          <div class="summary-line"><span>Estimation billetterie</span><strong id="estRevenue">€0</strong></div>
-          <div class="summary-line"><span>Coûts (Production + Salaires)</span><strong id="estCost">€0</strong></div>
+          <div class="summary-line"><span>Estimation billetterie + TV</span><strong id="estRevenue">€0</strong></div>
+          <div class="summary-line"><span>Coûts (Production + Salaires PPA)</span><strong id="estCost">€0</strong></div>
           <button class="primary-btn full" id="runShowBtn">▶ Lancer et simuler le show</button>
         </div>
       </div>
@@ -128,19 +135,28 @@
       <div id="matchResult" class="result hidden"></div>
     </section>
 
-    <!-- UNIVERS : TITRES, RIVALITÉS & PROMESSES -->
+    <!-- UNIVERS : MARCHÉ, TITRES, RIVALITÉS, PROMESSES & CONCURRENCE -->
     <section id="universe" class="screen">
       <div class="page-heading">
-        <div><div class="eyebrow">CHAMPIONNATS & STORYLINES</div><h2>Univers</h2></div>
+        <div><div class="eyebrow">MONDE DU CATCH</div><h2>Univers</h2></div>
       </div>
 
-      <div class="segmented" id="universeTabs">
-        <button class="seg active" data-utab="titles">Titres</button>
+      <div class="segmented" id="universeTabs" style="overflow-x:auto">
+        <button class="seg active" data-utab="market">Marché</button>
+        <button class="seg" data-utab="titles">Titres</button>
         <button class="seg" data-utab="rivalries">Rivalités</button>
         <button class="seg" data-utab="promises">Promesses</button>
+        <button class="seg" data-utab="rivals">Rivaux</button>
       </div>
 
-      <div id="utab-titles" class="utab-pane">
+      <div id="utab-market" class="utab-pane">
+        <div class="section-head" style="margin-top:6px">
+          <h3>Agents libres disponibles</h3>
+        </div>
+        <div id="marketList" class="list"></div>
+      </div>
+
+      <div id="utab-titles" class="utab-pane hidden">
         <div class="section-head" style="margin-top:6px">
           <h3>Ceintures de la fédération</h3>
           <button class="primary-btn" id="addTitleBtn">＋ Titre</button>
@@ -150,7 +166,7 @@
 
       <div id="utab-rivalries" class="utab-pane hidden">
         <div class="section-head" style="margin-top:6px">
-          <h3>Rivalités actives</h3>
+          <h3>Storylines & Rivalités</h3>
           <button class="primary-btn" id="addRivalryBtn">＋ Rivalité</button>
         </div>
         <div id="rivalriesList" class="list"></div>
@@ -163,16 +179,23 @@
         </div>
         <div id="promisesList" class="list"></div>
       </div>
+
+      <div id="utab-rivals" class="utab-pane hidden">
+        <div class="section-head" style="margin-top:6px">
+          <h3>Fédérations concurrentes</h3>
+        </div>
+        <div id="rivalsList" class="list"></div>
+      </div>
     </section>
 
-    <!-- FÉDÉRATION & FINANCES -->
+    <!-- FÉDÉRATION, TV, FINANCES & DATABASES -->
     <section id="federation" class="screen">
       <div class="page-heading">
-        <div><div class="eyebrow">GESTION & FINANCES</div><h2>Fédération</h2></div>
+        <div><div class="eyebrow">DIRECTION, TV & MODS</div><h2>Gestion</h2></div>
       </div>
 
       <div class="panel">
-        <h3>Identité & Production</h3>
+        <h3>Identité & Diffusion TV</h3>
         <label>Nom de la fédération<input id="fedName" maxlength="40"></label>
         <div class="two-col">
           <label>Sigle<input id="fedAbbr" maxlength="8"></label>
@@ -180,7 +203,7 @@
         </div>
         <div class="two-col">
           <label>Trésorerie (€)<input id="fedBalance" type="number" step="100"></label>
-          <label>Niveau Production
+          <label>Production
             <select id="fedProdLevel">
               <option value="1">Indy Local (€1 500/show)</option>
               <option value="2">Régional TV (€5 000/show)</option>
@@ -189,21 +212,26 @@
             </select>
           </label>
         </div>
-        <div class="two-col">
-          <label>Droits TV / semaine (€)<input id="fedTvDeal" type="number" min="0" step="500"></label>
-          <label>Sponsors / semaine (€)<input id="fedSponsors" type="number" min="0" step="250"></label>
-        </div>
+        <label>Contrat Diffuseur TV / Streaming
+          <select id="fedBroadcaster"></select>
+        </label>
         <button class="primary-btn full" id="saveFedBtn">Enregistrer les paramètres</button>
       </div>
 
       <div class="panel">
-        <h3>Grand livre financier (Derniers mouvements)</h3>
+        <h3>Databases (Modding PWS)</h3>
+        <p class="muted">Importe une Database JSON (catcheurs, titres, diffuseurs, fédérations) ou exporte la tienne pour la partager.</p>
+        <button class="secondary-btn full" id="exportDbBtn">Exporter ma Database actuelle (.json)</button>
+        <label class="file-label">Importer une Database (.json)<input type="file" id="importDbFile" accept=".json,application/json"></label>
+      </div>
+
+      <div class="panel">
+        <h3>Grand livre financier</h3>
         <div id="financeLog" class="list"></div>
       </div>
 
       <div class="panel">
-        <h3>Sauvegarde & Données</h3>
-        <p class="muted">Sauvegarde automatique locale active. Exporte régulièrement ton fichier JSON.</p>
+        <h3>Sauvegarde de la partie</h3>
         <button class="secondary-btn full" id="exportBtn">Exporter ma sauvegarde JSON</button>
         <label class="file-label">Importer une sauvegarde JSON<input type="file" id="importFile" accept=".json,application/json"></label>
         <button class="danger-btn full" id="resetBtn">Réinitialiser la partie</button>
@@ -220,15 +248,14 @@
     <button class="tab" data-tab="federation"><span>◆</span>Gestion</button>
   </nav>
 
-  <!-- DIALOG CRÉATION / ÉDITION CATCHEUR -->
+  <!-- DIALOG CATCHEUR -->
   <dialog id="wrestlerDialog">
     <form method="dialog" id="wrestlerForm">
       <div class="dialog-head">
-        <div><div class="eyebrow">RECRUTEMENT & CONTRAT</div><h2 id="wrestlerDialogTitle">Nouveau catcheur</h2></div>
-        <button class="close-btn" value="cancel" type="button" onclick="this.closest('dialog').close()">✕</button>
+        <div><div class="eyebrow">TALENT & CONTRAT</div><h2 id="wrestlerDialogTitle">Nouveau catcheur</h2></div>
+        <button class="close-btn" type="button" onclick="this.closest('dialog').close()">✕</button>
       </div>
       <input type="hidden" name="id">
-
       <div class="img-picker">
         <img id="wrestlerPreview" class="preview-thumb" alt="" src="">
         <div style="flex:1">
@@ -236,53 +263,48 @@
           <input type="file" id="wrestlerImageFile" accept="image/*" style="margin-top:6px;padding:7px;font-size:11px">
         </div>
       </div>
-
       <div class="two-col">
-        <label>Nom de ring<input name="ringName" required maxlength="40" placeholder="Ex. The Phenomenon"></label>
-        <label>Gimmick / Rôle<input name="gimmick" maxlength="40" placeholder="Ex. L'Architecte"></label>
+        <label>Nom de ring<input name="ringName" required maxlength="40"></label>
+        <label>Rôle
+          <select name="role">
+            <option value="Wrestler">Catcheur</option>
+            <option value="Road Agent">Road Agent / Producteur</option>
+            <option value="Manager">Manager</option>
+          </select>
+        </label>
       </div>
       <div class="two-col">
-        <label>Nom réel<input name="realName" maxlength="40" placeholder="Optionnel"></label>
-        <label>Finisher<input name="finisher" maxlength="40" placeholder="Ex. Styles Clash"></label>
+        <label>Gimmick<input name="gimmick" maxlength="40"></label>
+        <label>Finisher<input name="finisher" maxlength="40"></label>
       </div>
       <div class="two-col">
-        <label>Âge<input name="age" type="number" min="16" max="70" value="26"></label>
+        <label>Âge<input name="age" type="number" min="16" max="75" value="27"></label>
         <label>Alignement<select name="alignment"><option>Face</option><option>Heel</option><option>Tweener</option></select></label>
       </div>
       <div class="two-col">
         <label>Style<select name="style"><option>Polyvalent</option><option>Technicien</option><option>Brawler</option><option>High-flyer</option><option>Powerhouse</option><option>Showman</option></select></label>
-        <label>Popularité <output data-out="popularity">35</output><input name="popularity" type="range" min="0" max="100" value="35"></label>
+        <label>Popularité <output data-out="popularity">40</output><input name="popularity" type="range" min="0" max="100" value="40"></label>
       </div>
-
       <div class="range-grid">
-        <label>In-ring <output data-out="inRing">60</output><input name="inRing" type="range" min="0" max="100" value="60"></label>
-        <label>Psychologie <output data-out="psychology">55</output><input name="psychology" type="range" min="0" max="100" value="55"></label>
-        <label>Charisme <output data-out="charisma">60</output><input name="charisma" type="range" min="0" max="100" value="60"></label>
-        <label>Micro <output data-out="mic">55</output><input name="mic" type="range" min="0" max="100" value="55"></label>
-        <label>Endurance <output data-out="stamina">65</output><input name="stamina" type="range" min="0" max="100" value="65"></label>
-        <label>Moral <output data-out="morale">80</output><input name="morale" type="range" min="0" max="100" value="80"></label>
+        <label>In-ring <output data-out="inRing">65</output><input name="inRing" type="range" min="0" max="100" value="65"></label>
+        <label>Psychologie <output data-out="psychology">60</output><input name="psychology" type="range" min="0" max="100" value="60"></label>
+        <label>Charisme <output data-out="charisma">65</output><input name="charisma" type="range" min="0" max="100" value="65"></label>
+        <label>Micro <output data-out="mic">60</output><input name="mic" type="range" min="0" max="100" value="60"></label>
+        <label>Endurance <output data-out="stamina">70</output><input name="stamina" type="range" min="0" max="100" value="70"></label>
+        <label>Moral <output data-out="morale">85</output><input name="morale" type="range" min="0" max="100" value="85"></label>
       </div>
-
-      <h4 class="sub-divider">Conditions du contrat</h4>
+      <h4 class="sub-divider">Contrat</h4>
       <div class="two-col">
-        <label>Type de contrat
-          <select name="contractType">
-            <option value="ppa">Par apparition (PPA)</option>
-            <option value="exclusive">Exclusif (Hebdo)</option>
-          </select>
-        </label>
-        <label>Salaire (€)<input name="pay" type="number" min="100" step="100" value="1500"></label>
+        <label>Type<select name="contractType"><option value="ppa">Par apparition (PPA)</option><option value="exclusive">Exclusif (Hebdo)</option></select></label>
+        <label>Salaire (€)<input name="pay" type="number" min="100" step="100" value="2000"></label>
       </div>
       <label>Durée (semaines)<input name="weeksLeft" type="number" min="1" max="260" value="24"></label>
-
-      <button class="primary-btn full" type="submit">Enregistrer le catcheur</button>
+      <button class="primary-btn full" type="submit">Enregistrer</button>
     </form>
   </dialog>
 
-  <!-- DIALOG FICHE DÉTAILLÉE CATCHEUR -->
-  <dialog id="wrestlerDetailDialog">
-    <div id="wrestlerDetailContent"></div>
-  </dialog>
+  <!-- DIALOG FICHE DÉTAILLÉE -->
+  <dialog id="wrestlerDetailDialog"><div id="wrestlerDetailContent"></div></dialog>
 
   <!-- DIALOG SHOW -->
   <dialog id="showDialog">
@@ -294,47 +316,52 @@
       <div class="img-picker">
         <img id="showPreview" class="preview-thumb" alt="" src="">
         <div style="flex:1">
-          <label style="margin:0">Affiche / Logo du show<input name="imageUrl" placeholder="https://..."></label>
+          <label style="margin:0">Affiche / Logo<input name="imageUrl" placeholder="https://..."></label>
           <input type="file" id="showImageFile" accept="image/*" style="margin-top:6px;padding:7px;font-size:11px">
         </div>
       </div>
       <label>Nom du show<input name="name" required maxlength="50" placeholder="Ex. PWS Monday Nitro"></label>
       <div class="two-col">
-        <label>Type d'événement
-          <select name="type">
-            <option value="TV">Show TV Hebdo</option>
-            <option value="PPV">PPV / PLE Majeur</option>
-            <option value="House">House Show</option>
-          </select>
-        </label>
+        <label>Type<select name="type"><option value="TV">Show TV Hebdo</option><option value="PPV">PPV / PLE Majeur</option><option value="House">House Show</option></select></label>
         <label>Semaine prévue<input name="week" type="number" min="1" value="1"></label>
       </div>
       <label>Salle / Ville<input name="venue" maxlength="60" placeholder="Ex. Accor Arena, Paris"></label>
       <div class="two-col">
-        <label>Capacité salle<input name="capacity" type="number" min="100" step="100" value="2500"></label>
+        <label>Capacité salle<input name="capacity" type="number" min="100" step="100" value="3000"></label>
         <label>Prix billet (€)<input name="ticketPrice" type="number" min="5" step="5" value="35"></label>
       </div>
       <button class="primary-btn full" type="submit">Programmer le show</button>
     </form>
   </dialog>
 
-  <!-- DIALOG AJOUT SEGMENT / MATCH AU BOOKING -->
+  <!-- DIALOG SEGMENT AVANCÉ PWS -->
   <dialog id="segmentDialog">
     <form method="dialog" id="segmentForm">
       <div class="dialog-head">
-        <div><div class="eyebrow">BOOKING DE CARTE</div><h2>Ajouter un segment</h2></div>
+        <div><div class="eyebrow">BOOKING PWS</div><h2>Ajouter un match / angle</h2></div>
         <button class="close-btn" type="button" onclick="this.closest('dialog').close()">✕</button>
       </div>
       <div class="two-col">
-        <label>Type
+        <label>Type de segment
           <select name="kind" id="segKind">
-            <option value="match">Match 1 vs 1</option>
-            <option value="triple">Match Triple Threat</option>
-            <option value="tag">Match Tag Team (2v2)</option>
-            <option value="promo">Segment Promo / Micro</option>
-            <option value="brawl">Bagarre / Intervention</option>
+            <option value="match">Match (voir stipulation)</option>
+            <option value="promo">Angle : Promo Micro</option>
+            <option value="brawl">Angle : Attaque / Bagarre</option>
           </select>
         </label>
+        <label>Stipulation / Format
+          <select name="matchType" id="segMatchType"></select>
+        </label>
+      </div>
+      <div class="two-col">
+        <label>Catcheur / Équipe A<select name="w1" id="segW1"></select></label>
+        <label>Catcheur / Équipe B<select name="w2" id="segW2"></select></label>
+      </div>
+      <div class="two-col hidden" id="extraWrestlersRow">
+        <label>Catcheur 3 (Triple / Tag A2)<select name="w3" id="segW3"></select></label>
+        <label>Catcheur 4 (Tag B2)<select name="w4" id="segW4"></select></label>
+      </div>
+      <div class="two-col">
         <label>Durée (min)
           <select name="duration">
             <option value="5">5 min</option>
@@ -344,19 +371,12 @@
             <option value="30">30 min (Main Event)</option>
           </select>
         </label>
+        <label>Road Agent (Producteur)
+          <select name="roadAgentId" id="segRoadAgent"></select>
+        </label>
       </div>
-
       <div class="two-col">
-        <label>Catcheur / Équipe A<select name="w1" id="segW1"></select></label>
-        <label>Catcheur / Équipe B<select name="w2" id="segW2"></select></label>
-      </div>
-      <div class="two-col hidden" id="extraWrestlersRow">
-        <label>Catcheur 3 (Triple / Tag A2)<select name="w3" id="segW3"></select></label>
-        <label>Catcheur 4 (Tag B2)<select name="w4" id="segW4"></select></label>
-      </div>
-
-      <div class="two-col">
-        <label>Vainqueur prévu / Focus
+        <label>Vainqueur prévu
           <select name="winnerSide">
             <option value="A">Côté A gagne / domine</option>
             <option value="B">Côté B gagne / domine</option>
@@ -366,19 +386,17 @@
         </label>
         <label>Finition
           <select name="finish">
-            <option value="clean">Tombé / Soumission Clean</option>
-            <option value="distraction">Distraction / Triche</option>
+            <option value="clean">Clean (Tombé / Soumission)</option>
+            <option value="distraction">Distraction / Intervention</option>
             <option value="dq">Disqualification</option>
             <option value="promo">Segment verbal</option>
           </select>
         </label>
       </div>
-
       <div class="two-col">
-        <label>Titre en jeu (optionnel)<select name="titleId" id="segTitle"></select></label>
-        <label>Rivalité liée (optionnel)<select name="rivalryId" id="segRivalry"></select></label>
+        <label>Titre en jeu<select name="titleId" id="segTitle"></select></label>
+        <label>Rivalité liée<select name="rivalryId" id="segRivalry"></select></label>
       </div>
-
       <button class="primary-btn full" type="submit">Ajouter à la carte</button>
     </form>
   </dialog>
@@ -397,7 +415,7 @@
           <input type="file" id="titleImageFile" accept="image/*" style="margin-top:6px;padding:7px;font-size:11px">
         </div>
       </div>
-      <label>Nom du championnat<input name="name" required maxlength="50" placeholder="Ex. PWS World Heavyweight"></label>
+      <label>Nom du championnat<input name="name" required maxlength="50"></label>
       <div class="two-col">
         <label>Prestige <output data-out="prestige">75</output><input name="prestige" type="range" min="10" max="100" value="75"></label>
         <label>Champion initial<select name="holderId" id="titleHolderSelect"></select></label>
@@ -419,7 +437,7 @@
       </div>
       <div class="two-col">
         <label>Heat initial <output data-out="heat">40</output><input name="heat" type="range" min="10" max="100" value="40"></label>
-        <label>Titre au centre (optionnel)<select name="titleId" id="rivTitle"></select></label>
+        <label>Titre lié<select name="titleId" id="rivTitle"></select></label>
       </div>
       <button class="primary-btn full" type="submit">Lancer la rivalité</button>
     </form>
@@ -432,35 +450,29 @@
         <div><div class="eyebrow">ENGAGEMENT</div><h2>Faire une promesse</h2></div>
         <button class="close-btn" type="button" onclick="this.closest('dialog').close()">✕</button>
       </div>
-      <label>Catcheur concerné<select name="wrestlerId" id="promWrestler"></select></label>
-      <label>Type de promesse
+      <label>Catcheur<select name="wrestlerId" id="promWrestler"></select></label>
+      <label>Promesse
         <select name="type">
           <option value="title_shot">Obtenir un match de championnat</option>
           <option value="wins_2">Remporter 2 matchs</option>
           <option value="main_event">Participer à un Main Event</option>
         </select>
       </label>
-      <label>Délai (en semaines)<input name="weeks" type="number" min="1" max="16" value="4"></label>
+      <label>Délai (semaines)<input name="weeks" type="number" min="1" max="16" value="4"></label>
       <button class="primary-btn full" type="submit">Sceller la promesse</button>
     </form>
   </dialog>
 
   <!-- DIALOG MATCH RAPIDE -->
   <dialog id="quickMatchDialog">
-    <form method="dialog" id="quickMatchForm">
+    <form method="dialog">
       <div class="dialog-head">
         <div><div class="eyebrow">EXHIBITION</div><h2>Match rapide</h2></div>
         <button class="close-btn" type="button" onclick="this.closest('dialog').close()">✕</button>
       </div>
       <label>Catcheur 1<select id="fighterA"></select></label>
       <label>Catcheur 2<select id="fighterB"></select></label>
-      <label>Durée
-        <select id="matchDuration">
-          <option value="10">10 minutes</option>
-          <option value="15" selected>15 minutes</option>
-          <option value="20">20 minutes</option>
-        </select>
-      </label>
+      <label>Durée<select id="matchDuration"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="20">20 min</option></select></label>
       <button class="primary-btn full" type="button" id="simulateBtn">Simuler le match</button>
     </form>
   </dialog>
@@ -468,15 +480,13 @@
   <!-- DIALOG SETTINGS -->
   <dialog id="settingsDialog">
     <form method="dialog">
-      <div class="dialog-head">
-        <h2>PWS Mobile · Info</h2>
-        <button class="close-btn" value="cancel">✕</button>
-      </div>
-      <p class="muted">Dans Safari sur iPhone, touche <strong>Partager</strong> puis <strong>« Sur l’écran d’accueil »</strong> pour l'utiliser en mode application plein écran hors ligne.</p>
+      <div class="dialog-head"><h2>PWS Mobile · Info</h2><button class="close-btn" value="cancel">✕</button></div>
+      <p class="muted">Dans Safari sur iPhone : <strong>Partager</strong> → <strong>« Sur l’écran d’accueil »</strong> pour jouer en plein écran hors ligne.</p>
       <button class="secondary-btn full" value="cancel">Fermer</button>
     </form>
   </dialog>
 
+  <script src="database.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
