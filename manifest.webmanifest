@@ -1,0 +1,9 @@
+{
+  "name": "PWS Mobile",
+  "short_name": "PWS Mobile",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#101014",
+  "theme_color": "#111114",
+  "description": "Jeu de management de catch hors ligne"
+}
