@@ -23,7 +23,9 @@ const defaults = {
   rivalries: [],
   promises: [],
   finances: [],
-  chemistry: {} // Paire "idA_idB" -> bonus (-8 à +10) généré à la première rencontre
+  chemistry: {},
+  teams: [],
+  angleTemplates: structuredClone(DEFAULT_DATABASE.angleTemplates || [])
 };
 
 let state = load();
@@ -52,6 +54,8 @@ function load() {
     if (!merged.rivalPromotions?.length) merged.rivalPromotions = structuredClone(DEFAULT_DATABASE.rivalPromotions);
     if (!merged.broadcasters?.length) merged.broadcasters = structuredClone(DEFAULT_DATABASE.broadcasters);
     if (!merged.matchTypes?.length) merged.matchTypes = structuredClone(DEFAULT_DATABASE.matchTypes);
+    if (!Array.isArray(merged.teams)) merged.teams = [];
+    if (!Array.isArray(merged.angleTemplates)) merged.angleTemplates = structuredClone(DEFAULT_DATABASE.angleTemplates || []);
     return merged;
   } catch {
     return structuredClone(defaults);
@@ -130,7 +134,7 @@ function getChemistry(idA, idB) {
   if (!idA || !idB || idA === idB) return 0;
   const key = [idA, idB].sort().join("_");
   if (state.chemistry[key] === undefined) {
-    const roll = Math.floor(Math.random() * 17) - 6; // -6 à +10
+    const roll = Math.floor(Math.random() * 17) - 6;
     state.chemistry[key] = roll;
   }
   return state.chemistry[key];
@@ -147,9 +151,13 @@ document.getElementById("loadStarterDbBtn").onclick = () => {
     if (!state.titles.some(t => t.name === st.name)) {
       const holder = state.wrestlers.find(w => w.ringName === st.holderName);
       state.titles.push({
-        id: crypto.randomUUID(), name: st.name, image: "", prestige: st.prestige,
+        id: crypto.randomUUID(),
+        name: st.name,
+        image: "",
+        prestige: st.prestige,
         holderId: holder ? holder.id : "",
-        history: holder ? [{ holderName: holder.ringName, week: state.week }] : []
+        history: holder ? [{ id: crypto.randomUUID(), holderId: holder.id, holderName: holder.ringName, startWeek: state.week, endWeek: null, showName: "Début de partie" }] : [],
+        titleMatches: []
       });
     }
   });
@@ -161,6 +169,13 @@ document.getElementById("loadStarterDbBtn").onclick = () => {
       state.rivalries.push({ id: crypto.randomUUID(), w1: w1.id, w2: w2.id, heat: sr.heat, titleId: title ? title.id : "" });
     }
   });
+  if (Array.isArray(DEFAULT_DATABASE.starterTeams)) {
+    DEFAULT_DATABASE.starterTeams.forEach(tm => {
+      if (!state.teams.some(x => x.name === tm.name)) {
+        state.teams.push({ id: crypto.randomUUID(), ...structuredClone(tm) });
+      }
+    });
+  }
   if (!state.shows.length) {
     state.shows.push({
       id: crypto.randomUUID(), name: "PWS Monday Night TV", type: "TV", week: state.week,
@@ -184,13 +199,11 @@ document.getElementById("settingsBtn").onclick = () => document.getElementById("
 document.getElementById("advanceWeekBtn").onclick = () => {
   state.week += 1;
 
-  // Revenus TV
   const tv = getActiveBroadcaster();
   if (tv && tv.weeklyPay > 0) {
     addFinanceEntry(`Droits TV : ${tv.name} (Sem. ${state.week})`, tv.weeklyPay);
   }
 
-  // Salaires exclusifs, récupération fatigue & guérison blessures
   let exclusiveWages = 0;
   state.wrestlers.forEach(w => {
     w.fatigue = Math.max(0, (w.fatigue || 0) - 22);
@@ -205,13 +218,11 @@ document.getElementById("advanceWeekBtn").onclick = () => {
     addFinanceEntry(`Salaires exclusifs (Sem. ${state.week})`, -exclusiveWages);
   }
 
-  // Évolution dynamique des fédérations concurrentes
   state.rivalPromotions.forEach(rp => {
     const delta = Math.floor(Math.random() * 3) - 1;
     rp.reputation = Math.max(10, Math.min(98, rp.reputation + delta));
   });
 
-  // Vérification promesses
   state.promises.forEach(p => {
     if (p.status === "active" && state.week > p.deadlineWeek) {
       p.status = "broken";
@@ -225,6 +236,8 @@ document.getElementById("advanceWeekBtn").onclick = () => {
 
 // RENDU GLOBAL
 function render() {
+  ensureUniverseExtUI();
+
   const months = ["JANVIER", "FÉVRIER", "MARS", "AVRIL", "MAI", "JUIN", "JUILLET", "AOÛT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DÉCEMBRE"];
   document.getElementById("currentDateLabel").textContent = `SEMAINE ${state.week} · ${months[Math.floor((state.week - 1) / 4) % 12]}`;
   document.getElementById("fedAbbrBadge").textContent = `${state.promotion.abbr} · DIRECTION`;
@@ -264,7 +277,9 @@ function render() {
   renderRoster();
   renderShows();
   renderUniverse();
+  renderTeamsPane();
   renderFederation();
+  bindTitleCardsClick();
 }
 
 function renderAlerts() {
@@ -728,7 +743,6 @@ document.getElementById("runShowBtn").onclick = () => {
         if (w) { w.losses = (w.losses || 0) + 1; w.morale = Math.max(10, w.morale - (seg.finish === "clean" ? 2 : 0)); }
       });
 
-      // Risque de blessure selon stipulation et fatigue
       const risk = (mtObj?.injuryRisk || 5) + Math.round(fatiguePenalty / 2);
       participants.forEach(w => {
         if (Math.random() * 100 < risk * 0.35) {
@@ -737,13 +751,44 @@ document.getElementById("runShowBtn").onclick = () => {
         }
       });
 
-      if (titleObj && winnerIds.length && seg.finish !== "dq") {
-        const newChampId = winnerIds[0];
-        if (titleObj.holderId !== newChampId) {
-          titleObj.history = titleObj.history || [];
-          titleObj.history.unshift({ holderName: wName(newChampId), week: state.week });
-          titleObj.holderId = newChampId;
+      if (titleObj) {
+        titleObj.history = titleObj.history || [];
+        titleObj.titleMatches = titleObj.titleMatches || [];
+
+        const titleMatchEntry = {
+          id: crypto.randomUUID(),
+          week: state.week,
+          showName: show.name,
+          matchLabel: formatSegmentTitle(seg),
+          winnerNames: winnerIds.map(wName),
+          loserNames: loserIds.map(wName),
+          finish: seg.finish,
+          rating: segRating,
+          changedHands: false
+        };
+
+        if (winnerIds.length && seg.finish !== "dq") {
+          const newChampId = winnerIds[0];
+          const prevHolder = state.wrestlers.find(x => x.id === titleObj.holderId);
+          if (titleObj.holderId !== newChampId) {
+            if (prevHolder) {
+              const lastReign = titleObj.history.find(r => r.holderId === prevHolder.id && !r.endWeek);
+              if (lastReign) lastReign.endWeek = state.week;
+            }
+            titleObj.history.unshift({
+              id: crypto.randomUUID(),
+              holderId: newChampId,
+              holderName: wName(newChampId),
+              startWeek: state.week,
+              endWeek: null,
+              showName: show.name
+            });
+            titleObj.holderId = newChampId;
+            titleMatchEntry.changedHands = true;
+          }
         }
+
+        titleObj.titleMatches.unshift(titleMatchEntry);
       }
     }
 
@@ -841,7 +886,7 @@ document.getElementById("simulateBtn").onclick = () => {
   out.innerHTML = `<div class="eyebrow">EXHIBITION · ${document.getElementById("matchDuration").value} MIN</div><h3>Vainqueur : ${escapeHTML(winner.ringName)}</h3><p>${escapeHTML(winner.ringName)} bat ${escapeHTML(loser.ringName)} (${escapeHTML(winner.finisher)}). Note : <strong>${rating}/100</strong></p>`;
 };
 
-// UNIVERS : MARCHÉ, TITRES, RIVALITÉS, PROMESSES, RIVAUX
+// UNIVERS : MARCHÉ, TITRES, RIVALITÉS, PROMESSES, RIVAUX & ÉQUIPES
 document.querySelectorAll("#universeTabs .seg").forEach(btn => {
   btn.onclick = () => {
     document.querySelectorAll("#universeTabs .seg").forEach(b => b.classList.remove("active"));
@@ -858,7 +903,6 @@ function promiseLabel(p) {
 }
 
 function renderUniverse() {
-  // Marché des Agents Libres
   const mList = document.getElementById("marketList");
   mList.innerHTML = state.freeAgents.length ? "" : `<div class="empty-card">Aucun agent libre disponible sur le marché.</div>`;
   state.freeAgents.forEach((fa, idx) => {
@@ -892,7 +936,6 @@ function renderUniverse() {
     mList.appendChild(el);
   });
 
-  // Titres
   const tList = document.getElementById("titlesList");
   tList.innerHTML = state.titles.length ? "" : `<div class="empty-card">Aucun championnat créé.</div>`;
   state.titles.forEach(t => {
@@ -903,7 +946,7 @@ function renderUniverse() {
       ${avatarHTML(t.image, "🏆")}
       <div class="card-main">
         <strong>${escapeHTML(t.name)}</strong>
-        <small>Champion : <strong>${holder ? escapeHTML(holder.ringName) : "Vacant"}</strong> · Prestige ${t.prestige}/100</small>
+        <small>Champion : <strong>${holder ? escapeHTML(holder.ringName) : "Vacant"}</strong> · Prestige ${t.prestige}/100 · Historique</small>
       </div>
       <button class="icon-btn del-t">×</button>
     `;
@@ -911,7 +954,6 @@ function renderUniverse() {
     tList.appendChild(el);
   });
 
-  // Rivalités
   const rList = document.getElementById("rivalriesList");
   rList.innerHTML = state.rivalries.length ? "" : `<div class="empty-card">Aucune rivalité en cours.</div>`;
   state.rivalries.forEach(r => {
@@ -931,7 +973,6 @@ function renderUniverse() {
     rList.appendChild(el);
   });
 
-  // Promesses
   const pList = document.getElementById("promisesList");
   pList.innerHTML = state.promises.length ? "" : `<div class="empty-card">Aucune promesse enregistrée.</div>`;
   state.promises.forEach(p => {
@@ -950,7 +991,6 @@ function renderUniverse() {
     pList.appendChild(el);
   });
 
-  // Fédérations concurrentes
   const rvList = document.getElementById("rivalsList");
   rvList.innerHTML = state.rivalPromotions.map(rp => `
     <article class="item-card">
@@ -962,6 +1002,159 @@ function renderUniverse() {
       <div class="rating">${rp.reputation}<small>RÉP</small></div>
     </article>
   `).join("");
+}
+
+function ensureUniverseExtUI() {
+  const uTabs = document.getElementById("universeTabs");
+  if (uTabs && !uTabs.querySelector('[data-utab="teams"]')) {
+    const btn = document.createElement("button");
+    btn.className = "seg";
+    btn.dataset.utab = "teams";
+    btn.textContent = "Équipes";
+    uTabs.appendChild(btn);
+
+    const pane = document.createElement("div");
+    pane.id = "utab-teams";
+    pane.className = "utab-pane hidden";
+    pane.innerHTML = `
+      <div class="section-head" style="margin-top:6px">
+        <h3>Tag Teams & Stables</h3>
+        <button class="primary-btn" id="quickAddTeamBtn">＋ Équipe</button>
+      </div>
+      <div id="teamsList" class="list"></div>
+    `;
+    document.getElementById("universe").appendChild(pane);
+
+    btn.onclick = () => {
+      uTabs.querySelectorAll(".seg").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".utab-pane").forEach(p => p.classList.add("hidden"));
+      pane.classList.remove("hidden");
+      renderTeamsPane();
+    };
+
+    document.getElementById("quickAddTeamBtn").onclick = () => {
+      if (state.wrestlers.length < 2) return alert("Il faut au moins 2 talents dans le roster.");
+      const name = prompt("Nom de l'équipe ou du clan :");
+      if (!name || !name.trim()) return;
+      const m1 = state.wrestlers[0].ringName;
+      const m2 = state.wrestlers[1].ringName;
+      state.teams.push({ id: crypto.randomUUID(), name: name.trim(), members: [m1, m2], type: "Tag" });
+      save();
+      renderTeamsPane();
+    };
+  }
+}
+
+function renderTeamsPane() {
+  const list = document.getElementById("teamsList");
+  if (!list) return;
+  if (!state.teams.length) {
+    list.innerHTML = `<div class="empty-card">Aucune équipe ou faction enregistrée.</div>`;
+    return;
+  }
+  list.innerHTML = state.teams.map((tm, i) => `
+    <article class="item-card">
+      <div class="avatar">👥</div>
+      <div class="card-main">
+        <strong>${escapeHTML(tm.name)} <span class="badge">${escapeHTML(tm.type || "Tag")}</span></strong>
+        <small>Membres : ${escapeHTML((tm.members || []).join(", "))}</small>
+      </div>
+      <button class="icon-btn del-tm" data-idx="${i}">×</button>
+    </article>
+  `).join("");
+
+  list.querySelectorAll(".del-tm").forEach(b => {
+    b.onclick = () => { state.teams.splice(+b.dataset.idx, 1); save(); renderTeamsPane(); };
+  });
+}
+
+// HISTORIQUE COMPLET DES CHAMPIONS ET DES MATCHS DE TITRE
+function ensureTitleHistoryModal() {
+  if (!document.getElementById("titleHistoryDialog")) {
+    const dlg = document.createElement("dialog");
+    dlg.id = "titleHistoryDialog";
+    dlg.innerHTML = `<div id="titleHistoryContent"></div>`;
+    document.body.appendChild(dlg);
+  }
+}
+
+function openTitleHistory(titleId) {
+  ensureTitleHistoryModal();
+  const t = state.titles.find(x => x.id === titleId);
+  if (!t) return;
+
+  const dlg = document.getElementById("titleHistoryDialog");
+  const currentHolder = state.wrestlers.find(w => w.id === t.holderId);
+  const history = Array.isArray(t.history) ? t.history : [];
+  const matches = Array.isArray(t.titleMatches) ? t.titleMatches : [];
+
+  const reignsHTML = history.length
+    ? history.map((r, idx) => {
+        const start = r.startWeek ?? r.week ?? 1;
+        const endText = r.endWeek ? `Sem. ${r.endWeek}` : (idx === 0 && currentHolder ? "Règne actuel" : "Terminé");
+        const duration = r.endWeek ? `${Math.max(1, r.endWeek - start)} sem.` : `Sem. ${start}`;
+        return `
+          <div class="segment-res">
+            <strong>#${history.length - idx} · ${escapeHTML(r.holderName || "Champion")}</strong>
+            <p class="muted">Sem. ${start} → ${escapeHTML(endText)} (${escapeHTML(duration)})${r.showName ? ` · ${escapeHTML(r.showName)}` : ""}</p>
+          </div>
+        `;
+      }).join("")
+    : `<p class="muted">Aucun historique de règne enregistré pour le moment.</p>`;
+
+  const matchesHTML = matches.length
+    ? matches.map(m => `
+        <div class="segment-res">
+          <strong>${escapeHTML(m.matchLabel)} — ${m.rating}/100</strong>
+          <p class="muted">
+            Sem. ${m.week} (${escapeHTML(m.showName || "Show")}) · Vainqueur : <strong>${escapeHTML((m.winnerNames || []).join(" & ") || "Aucun")}</strong>
+            ${m.loserNames?.length ? ` · Contre : ${escapeHTML(m.loserNames.join(" & "))}` : ""}
+            · ${escapeHTML(m.finish || "")}${m.changedHands ? ` · <span style="color:#ffd166">Nouveau champion !</span>` : ""}
+          </p>
+        </div>
+      `).join("")
+    : `<p class="muted">Aucun match de championnat disputé pour cette ceinture.</p>`;
+
+  document.getElementById("titleHistoryContent").innerHTML = `
+    <div class="dialog-head">
+      <div style="display:flex;gap:12px;align-items:center">
+        ${avatarHTML(t.image, "🏆")}
+        <div>
+          <div class="eyebrow">PRESTIGE ${t.prestige}/100 · CHAMPIONNAT</div>
+          <h2>${escapeHTML(t.name)}</h2>
+        </div>
+      </div>
+      <button class="close-btn" type="button" onclick="document.getElementById('titleHistoryDialog').close()">✕</button>
+    </div>
+    <p class="muted"><strong>Champion actuel :</strong> ${currentHolder ? escapeHTML(currentHolder.ringName) : "Vacant"}</p>
+
+    <div class="panel">
+      <h3>Historique des champions (${history.length})</h3>
+      ${reignsHTML}
+    </div>
+
+    <div class="panel">
+      <h3>Historique des matchs de titre (${matches.length})</h3>
+      ${matchesHTML}
+    </div>
+  `;
+
+  dlg.showModal();
+}
+
+function bindTitleCardsClick() {
+  const tList = document.getElementById("titlesList");
+  if (!tList) return;
+  tList.querySelectorAll("article.item-card").forEach((card, idx) => {
+    const titleObj = state.titles[idx];
+    if (!titleObj) return;
+    card.style.cursor = "pointer";
+    card.onclick = ev => {
+      if (ev.target.closest(".del-t")) return;
+      openTitleHistory(titleObj.id);
+    };
+  });
 }
 
 document.getElementById("addTitleBtn").onclick = () => {
@@ -976,8 +1169,13 @@ document.getElementById("titleForm").addEventListener("submit", e => {
   const f = new FormData(e.target);
   const holderId = f.get("holderId");
   state.titles.push({
-    id: crypto.randomUUID(), name: f.get("name").trim(), image: (f.get("imageUrl") || "").trim(),
-    prestige: +f.get("prestige"), holderId, history: holderId ? [{ holderName: wName(holderId), week: state.week }] : []
+    id: crypto.randomUUID(),
+    name: f.get("name").trim(),
+    image: (f.get("imageUrl") || "").trim(),
+    prestige: +f.get("prestige"),
+    holderId,
+    history: holderId ? [{ id: crypto.randomUUID(), holderId, holderName: wName(holderId), startWeek: state.week, endWeek: null, showName: "Création du titre" }] : [],
+    titleMatches: []
   });
   document.getElementById("titleDialog").close();
   save();
@@ -1093,7 +1291,15 @@ document.getElementById("importDbFile").onchange = async e => {
       if (Array.isArray(db.starterTitles)) {
         state.titles = db.starterTitles.map(t => {
           const h = state.wrestlers.find(w => w.ringName === t.holderName);
-          return { id: crypto.randomUUID(), name: t.name, image: "", prestige: t.prestige || 70, holderId: h ? h.id : "", history: [] };
+          return {
+            id: crypto.randomUUID(),
+            name: t.name,
+            image: "",
+            prestige: t.prestige || 70,
+            holderId: h ? h.id : "",
+            history: h ? [{ id: crypto.randomUUID(), holderId: h.id, holderName: h.ringName, startWeek: state.week, endWeek: null, showName: "Import Database" }] : [],
+            titleMatches: []
+          };
         });
       }
       save();
@@ -1140,217 +1346,8 @@ document.getElementById("resetBtn").onclick = () => {
 bindImagePicker("wrestlerImageFile", "wrestlerPreview", '#wrestlerForm [name="imageUrl"]');
 bindImagePicker("showImageFile", "showPreview", '#showForm [name="imageUrl"]');
 bindImagePicker("titleImageFile", "titlePreview", '#titleForm [name="imageUrl"]');
-// HISTORIQUE COMPLET DES CHAMPIONS ET DES MATCHS DE TITRE
-function ensureTitleHistoryModal() {
-  if (!document.getElementById("titleHistoryDialog")) {
-    const dlg = document.createElement("dialog");
-    dlg.id = "titleHistoryDialog";
-    dlg.innerHTML = `<div id="titleHistoryContent"></div>`;
-    document.body.appendChild(dlg);
-  }
-}
 
-function openTitleHistory(titleId) {
-  ensureTitleHistoryModal();
-  const t = state.titles.find(x => x.id === titleId);
-  if (!t) return;
-
-  const dlg = document.getElementById("titleHistoryDialog");
-  const currentHolder = state.wrestlers.find(w => w.id === t.holderId);
-  const history = Array.isArray(t.history) ? t.history : [];
-  const matches = Array.isArray(t.titleMatches) ? t.titleMatches : [];
-
-  // Rétrocompatibilité si un ancien règne n'a que { holderName, week }
-  const reignsHTML = history.length
-    ? history.map((r, idx) => {
-        const start = r.startWeek ?? r.week ?? 1;
-        const endText = r.endWeek ? `Sem. ${r.endWeek}` : (idx === 0 && currentHolder ? "Règne actuel" : "Terminé");
-        const duration = r.endWeek ? `${Math.max(1, r.endWeek - start)} sem.` : `Sem. ${start}`;
-        return `
-          <div class="segment-res">
-            <strong>#${history.length - idx} · ${escapeHTML(r.holderName || "Champion")}</strong>
-            <p class="muted">Sem. ${start} → ${escapeHTML(endText)} (${escapeHTML(duration)})${r.showName ? ` · ${escapeHTML(r.showName)}` : ""}</p>
-          </div>
-        `;
-      }).join("")
-    : `<p class="muted">Aucun historique de règne enregistré pour le moment.</p>`;
-
-  const matchesHTML = matches.length
-    ? matches.map(m => `
-        <div class="segment-res">
-          <strong>${escapeHTML(m.matchLabel)} — ${m.rating}/100</strong>
-          <p class="muted">
-            Sem. ${m.week} (${escapeHTML(m.showName || "Show")}) · Vainqueur : <strong>${escapeHTML((m.winnerNames || []).join(" & ") || "Aucun")}</strong>
-            ${m.loserNames?.length ? ` · Contre : ${escapeHTML(m.loserNames.join(" & "))}` : ""}
-            · ${escapeHTML(m.finish || "")}${m.changedHands ? ` · <span style="color:#ffd166">Nouveau champion !</span>` : ""}
-          </p>
-        </div>
-      `).join("")
-    : `<p class="muted">Aucun match de championnat disputé pour cette ceinture.</p>`;
-
-  document.getElementById("titleHistoryContent").innerHTML = `
-    <div class="dialog-head">
-      <div style="display:flex;gap:12px;align-items:center">
-        ${avatarHTML(t.image, "🏆")}
-        <div>
-          <div class="eyebrow">PRESTIGE ${t.prestige}/100 · CHAMPIONNAT</div>
-          <h2>${escapeHTML(t.name)}</h2>
-        </div>
-      </div>
-      <button class="close-btn" type="button" onclick="document.getElementById('titleHistoryDialog').close()">✕</button>
-    </div>
-    <p class="muted"><strong>Champion actuel :</strong> ${currentHolder ? escapeHTML(currentHolder.ringName) : "Vacant"}</p>
-
-    <div class="panel">
-      <h3>Historique des champions (${history.length})</h3>
-      ${reignsHTML}
-    </div>
-
-    <div class="panel">
-      <h3>Historique des matchs de titre (${matches.length})</h3>
-      ${matchesHTML}
-    </div>
-  `;
-
-  dlg.showModal();
-}
-
-function bindTitleCardsClick() {
-  const tList = document.getElementById("titlesList");
-  if (!tList) return;
-  tList.querySelectorAll("article.item-card").forEach((card, idx) => {
-    const titleObj = state.titles[idx];
-    if (!titleObj) return;
-    card.style.cursor = "pointer";
-    card.onclick = ev => {
-      if (ev.target.closest(".del-t")) return;
-      openTitleHistory(titleObj.id);
-    };
-  });
-}
-
-const _prevRenderFn = typeof render === "function" ? render : null;
-if (_prevRenderFn) {
-  render = function () {
-    _prevRenderFn();
-    bindTitleCardsClick();
-  };
-}
 render();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
-}
-// EXTENSIONS PWS : ÉQUIPES, HISTORIQUE TITRES & ÉDITEUR DATABASE
-if (!Array.isArray(state.teams)) state.teams = [];
-if (!Array.isArray(state.angleTemplates)) state.angleTemplates = structuredClone(DEFAULT_DATABASE.angleTemplates || []);
-
-function ensureUniverseExtUI() {
-  const uTabs = document.getElementById("universeTabs");
-  if (uTabs && !uTabs.querySelector('[data-utab="teams"]')) {
-    const btn = document.createElement("button");
-    btn.className = "seg";
-    btn.dataset.utab = "teams";
-    btn.textContent = "Équipes";
-    uTabs.appendChild(btn);
-
-    const pane = document.createElement("div");
-    pane.id = "utab-teams";
-    pane.className = "utab-pane hidden";
-    pane.innerHTML = `
-      <div class="section-head" style="margin-top:6px">
-        <h3>Tag Teams & Stables</h3>
-        <button class="primary-btn" id="quickAddTeamBtn">＋ Équipe</button>
-      </div>
-      <div id="teamsList" class="list"></div>
-    `;
-    document.getElementById("universe").appendChild(pane);
-
-    btn.onclick = () => {
-      uTabs.querySelectorAll(".seg").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      document.querySelectorAll(".utab-pane").forEach(p => p.classList.add("hidden"));
-      pane.classList.remove("hidden");
-      renderTeamsPane();
-    };
-
-    document.getElementById("quickAddTeamBtn").onclick = () => {
-      if (state.wrestlers.length < 2) return alert("Il faut au moins 2 talents dans le roster.");
-      const name = prompt("Nom de l'équipe ou du clan :");
-      if (!name || !name.trim()) return;
-      const m1 = state.wrestlers[0].ringName;
-      const m2 = state.wrestlers[1].ringName;
-      state.teams.push({ id: crypto.randomUUID(), name: name.trim(), members: [m1, m2], type: "Tag" });
-      save();
-      renderTeamsPane();
-    };
-  }
-}
-
-function renderTeamsPane() {
-  const list = document.getElementById("teamsList");
-  if (!list) return;
-  if (!state.teams.length) {
-    list.innerHTML = `<div class="empty-card">Aucune équipe ou faction enregistrée.</div>`;
-    return;
-  }
-list.innerHTML = state.teams.map((tm, i) => `
-    <article class="item-card">
-      <div class="avatar">👥</div>
-      <div class="card-main">
-        <strong>${escapeHTML(tm.name)} <span class="badge">${escapeHTML(tm.type || "Tag")}</span></strong>
-        <small>Membres : ${escapeHTML((tm.members || []).join(", "))}</small>
-      </div>
-      <button class="icon-btn del-tm" data-idx="${i}">×</button>
-    </article>
-  `).join("");
-
-  list.querySelectorAll(".del-tm").forEach(b => {
-    b.onclick = () => { state.teams.splice(+b.dataset.idx, 1); save(); renderTeamsPane(); };
-  });
-}
-
-const _origRender = render;
-render = function () {
-  ensureUniverseExtUI();
-  _origRender();
-  renderTeamsPane();
-};
-if (seg.kind === "match" && titleObj) {
-  titleObj.history = titleObj.history || [];
-  titleObj.titleMatches = titleObj.titleMatches || [];
-
-  const titleMatchEntry = {
-    id: crypto.randomUUID(),
-    week: state.week,
-    showName: show.name,
-    matchLabel: formatSegmentTitle(seg),
-    winnerNames: winnerIds.map(wName),
-    loserNames: loserIds.map(wName),
-    finish: seg.finish,
-    rating: segRating,
-    changedHands: false
-  };
-
-  if (winnerIds.length && seg.finish !== "dq") {
-    const newChampId = winnerIds[0];
-    const prevHolder = state.wrestlers.find(x => x.id === titleObj.holderId);
-    if (titleObj.holderId !== newChampId) {
-      if (prevHolder) {
-        const lastReign = titleObj.history.find(r => r.holderId === prevHolder.id && !r.endWeek);
-        if (lastReign) lastReign.endWeek = state.week;
-      }
-      titleObj.history.unshift({
-        id: crypto.randomUUID(),
-        holderId: newChampId,
-        holderName: wName(newChampId),
-        startWeek: state.week,
-        endWeek: null,
-        showName: show.name
-      });
-      titleObj.holderId = newChampId;
-      titleMatchEntry.changedHands = true;
-    }
-  }
-
-  titleObj.titleMatches.unshift(titleMatchEntry);
 }
