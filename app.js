@@ -1,9 +1,43 @@
-const KEY = "pwsmobile_save_v1";
+const KEY = "pwsmobile_save_v2";
 const PROD_COSTS = { 1: 150000, 2: 500000, 3: 1500000, 4: 4500000 };
 
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function parseISODate(iso) {
+  const [y, m, day] = (iso || todayISO()).split("-").map(Number);
+  return new Date(y || 2026, (m || 1) - 1, day || 1);
+}
+
+function toISODate(dateObj) {
+  return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, "0")}-${String(dateObj.getDate()).padStart(2, "0")}`;
+}
+
+function addDaysISO(iso, days) {
+  const d = parseISODate(iso);
+  d.setDate(d.getDate() + days);
+  return toISODate(d);
+}
+
+function formatFullDateFR(iso) {
+  const d = parseISODate(iso);
+  return d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+
+function getWeekNumberFromDate(startIso, currentIso) {
+  const a = parseISODate(startIso);
+  const b = parseISODate(currentIso);
+  const diffDays = Math.max(0, Math.floor((b - a) / 86400000));
+  return Math.floor(diffDays / 7) + 1;
+}
+
 const defaults = {
+  startDate: "2026-12-03",
+  currentDate: "2026-12-03",
   week: 1,
-  dbName: DEFAULT_DATABASE.meta.name,
+  dbName: typeof DEFAULT_DATABASE !== "undefined" ? DEFAULT_DATABASE.meta.name : "Défaut",
   promotion: {
     name: "Pro Wrestling Society",
     abbr: "PWS",
@@ -14,10 +48,10 @@ const defaults = {
     broadcasterId: "yt"
   },
   wrestlers: [],
-  freeAgents: structuredClone(DEFAULT_DATABASE.freeAgents),
-  rivalPromotions: structuredClone(DEFAULT_DATABASE.rivalPromotions),
-  broadcasters: structuredClone(DEFAULT_DATABASE.broadcasters),
-  matchTypes: structuredClone(DEFAULT_DATABASE.matchTypes),
+  freeAgents: typeof DEFAULT_DATABASE !== "undefined" ? structuredClone(DEFAULT_DATABASE.freeAgents) : [],
+  rivalPromotions: typeof DEFAULT_DATABASE !== "undefined" ? structuredClone(DEFAULT_DATABASE.rivalPromotions) : [],
+  broadcasters: typeof DEFAULT_DATABASE !== "undefined" ? structuredClone(DEFAULT_DATABASE.broadcasters) : [],
+  matchTypes: typeof DEFAULT_DATABASE !== "undefined" ? structuredClone(DEFAULT_DATABASE.matchTypes) : [],
   shows: [],
   titles: [],
   rivalries: [],
@@ -25,7 +59,7 @@ const defaults = {
   finances: [],
   chemistry: {},
   teams: [],
-  angleTemplates: structuredClone(DEFAULT_DATABASE.angleTemplates || [])
+  angleTemplates: typeof DEFAULT_DATABASE !== "undefined" ? structuredClone(DEFAULT_DATABASE.angleTemplates || []) : []
 };
 
 let state = load();
@@ -40,6 +74,10 @@ function load() {
       ...raw,
       promotion: { ...structuredClone(defaults.promotion), ...(raw.promotion || {}) }
     };
+    if (!merged.startDate) merged.startDate = merged.currentDate || todayISO();
+    if (!merged.currentDate) merged.currentDate = merged.startDate;
+    merged.week = getWeekNumberFromDate(merged.startDate, merged.currentDate);
+
     merged.wrestlers = (merged.wrestlers || []).map(w => ({
       image: "", gimmick: "", finisher: "Finisher", role: "Wrestler",
       popularity: 40, morale: 80, fatigue: 0, injuryWeeks: 0, wins: 0, losses: 0,
@@ -47,15 +85,34 @@ function load() {
       ...w
     }));
     merged.shows = (merged.shows || []).map((s, idx) => ({
-      type: "TV", week: idx + 1, venue: "Arène locale", capacity: 2500, ticketPrice: 35,
-      image: "", status: "Programmé", card: [], result: null, ...s
+      type: "TV",
+      date: s.date || addDaysISO(merged.startDate, idx * 7),
+      week: s.week || idx + 1,
+      venue: "Arène locale",
+      capacity: 2500,
+      ticketPrice: 35,
+      image: "",
+      status: "Programmé",
+      card: [],
+      result: null,
+      ...s
     }));
-    if (!merged.freeAgents?.length && !raw.freeAgents) merged.freeAgents = structuredClone(DEFAULT_DATABASE.freeAgents);
-    if (!merged.rivalPromotions?.length) merged.rivalPromotions = structuredClone(DEFAULT_DATABASE.rivalPromotions);
-    if (!merged.broadcasters?.length) merged.broadcasters = structuredClone(DEFAULT_DATABASE.broadcasters);
-    if (!merged.matchTypes?.length) merged.matchTypes = structuredClone(DEFAULT_DATABASE.matchTypes);
+    if (!merged.freeAgents?.length && !raw.freeAgents && typeof DEFAULT_DATABASE !== "undefined") {
+      merged.freeAgents = structuredClone(DEFAULT_DATABASE.freeAgents);
+    }
+    if (!merged.rivalPromotions?.length && typeof DEFAULT_DATABASE !== "undefined") {
+      merged.rivalPromotions = structuredClone(DEFAULT_DATABASE.rivalPromotions);
+    }
+    if (!merged.broadcasters?.length && typeof DEFAULT_DATABASE !== "undefined") {
+      merged.broadcasters = structuredClone(DEFAULT_DATABASE.broadcasters);
+    }
+    if (!merged.matchTypes?.length && typeof DEFAULT_DATABASE !== "undefined") {
+      merged.matchTypes = structuredClone(DEFAULT_DATABASE.matchTypes);
+    }
     if (!Array.isArray(merged.teams)) merged.teams = [];
-    if (!Array.isArray(merged.angleTemplates)) merged.angleTemplates = structuredClone(DEFAULT_DATABASE.angleTemplates || []);
+    if (!Array.isArray(merged.angleTemplates)) {
+      merged.angleTemplates = typeof DEFAULT_DATABASE !== "undefined" ? structuredClone(DEFAULT_DATABASE.angleTemplates || []) : [];
+    }
     return merged;
   } catch {
     return structuredClone(defaults);
@@ -64,6 +121,7 @@ function load() {
 
 function save() {
   try {
+    state.week = getWeekNumberFromDate(state.startDate, state.currentDate);
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {
     alert("Stockage local plein : réduis la taille des images ou exporte ta sauvegarde JSON.");
@@ -80,7 +138,7 @@ function escapeHTML(s) {
 }
 
 function overallOf(w) {
-  return Math.round((w.inRing + w.psychology + w.charisma + w.mic + w.stamina) / 5);
+  return Math.round(((w.inRing ?? 65) + (w.psychology ?? 65) + (w.charisma ?? 65) + (w.mic ?? 65) + (w.stamina ?? 65)) / 5);
 }
 
 function avatarHTML(img, fallbackText) {
@@ -122,8 +180,8 @@ function bindImagePicker(fileInputId, previewId, urlInputSelector) {
 
 function addFinanceEntry(label, amountCents) {
   state.promotion.balance += amountCents;
-  state.finances.unshift({ id: crypto.randomUUID(), week: state.week, label, amount: amountCents });
-  if (state.finances.length > 50) state.finances.pop();
+  state.finances.unshift({ id: crypto.randomUUID(), week: state.week, date: state.currentDate, label, amount: amountCents });
+  if (state.finances.length > 60) state.finances.pop();
 }
 
 function getActiveBroadcaster() {
@@ -134,14 +192,14 @@ function getChemistry(idA, idB) {
   if (!idA || !idB || idA === idB) return 0;
   const key = [idA, idB].sort().join("_");
   if (state.chemistry[key] === undefined) {
-    const roll = Math.floor(Math.random() * 17) - 6;
-    state.chemistry[key] = roll;
+    state.chemistry[key] = Math.floor(Math.random() * 17) - 6;
   }
   return state.chemistry[key];
 }
 
 // CHARGEMENT DU PACK DE DÉPART (DATABASE)
 document.getElementById("loadStarterDbBtn").onclick = () => {
+  if (typeof DEFAULT_DATABASE === "undefined") return alert("database.js non chargé.");
   DEFAULT_DATABASE.starterRoster.forEach(t => {
     if (!state.wrestlers.some(w => w.ringName === t.ringName)) {
       state.wrestlers.push({ id: crypto.randomUUID(), image: "", fatigue: 0, injuryWeeks: 0, wins: 0, losses: 0, ...structuredClone(t) });
@@ -178,8 +236,18 @@ document.getElementById("loadStarterDbBtn").onclick = () => {
   }
   if (!state.shows.length) {
     state.shows.push({
-      id: crypto.randomUUID(), name: "PWS Monday Night TV", type: "TV", week: state.week,
-      venue: "Zénith de Paris", capacity: 4500, ticketPrice: 35, image: "", status: "Programmé", card: [], result: null
+      id: crypto.randomUUID(),
+      name: "PWS Monday Night TV",
+      type: "TV",
+      date: state.currentDate,
+      week: state.week,
+      venue: "Zénith de Paris",
+      capacity: 4500,
+      ticketPrice: 35,
+      image: "",
+      status: "Programmé",
+      card: [],
+      result: null
     });
   }
   save();
@@ -195,51 +263,80 @@ document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click",
 document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => go(b.dataset.go)));
 document.getElementById("settingsBtn").onclick = () => document.getElementById("settingsDialog").showModal();
 
-// AVANCER D'UNE SEMAINE (MOTEUR MONDE PWS)
-document.getElementById("advanceWeekBtn").onclick = () => {
-  state.week += 1;
+// MOTEUR CALENDRIER JOUR PAR JOUR + SEMAINE PWS
+function advanceSimulationDays(daysCount) {
+  for (let i = 0; i < daysCount; i++) {
+    const prevWeek = getWeekNumberFromDate(state.startDate, state.currentDate);
+    state.currentDate = addDaysISO(state.currentDate, 1);
+    const nextWeek = getWeekNumberFromDate(state.startDate, state.currentDate);
+    state.week = nextWeek;
 
-  const tv = getActiveBroadcaster();
-  if (tv && tv.weeklyPay > 0) {
-    addFinanceEntry(`Droits TV : ${tv.name} (Sem. ${state.week})`, tv.weeklyPay);
-  }
+    // Récupération quotidienne légère de fatigue
+    state.wrestlers.forEach(w => {
+      w.fatigue = Math.max(0, (w.fatigue || 0) - 4);
+    });
 
-  let exclusiveWages = 0;
-  state.wrestlers.forEach(w => {
-    w.fatigue = Math.max(0, (w.fatigue || 0) - 22);
-    if (w.injuryWeeks > 0) w.injuryWeeks -= 1;
-    if (w.contract?.type === "exclusive") exclusiveWages += w.contract.pay || 0;
-    if (w.contract && w.contract.weeksLeft > 0) {
-      w.contract.weeksLeft -= 1;
-      if (w.contract.weeksLeft === 0) w.morale = Math.max(10, w.morale - 15);
+    // Passage à une nouvelle semaine : TV, salaires exclusifs, blessures, promesses, rivalités mondiales
+    if (nextWeek > prevWeek) {
+      const tv = getActiveBroadcaster();
+      if (tv && tv.weeklyPay > 0) {
+        addFinanceEntry(`Droits TV : ${tv.name} (Sem. ${state.week})`, tv.weeklyPay);
+      }
+
+      let exclusiveWages = 0;
+      state.wrestlers.forEach(w => {
+        if (w.injuryWeeks > 0) w.injuryWeeks -= 1;
+        if (w.contract?.type === "exclusive") exclusiveWages += w.contract.pay || 0;
+        if (w.contract && w.contract.weeksLeft > 0) {
+          w.contract.weeksLeft -= 1;
+          if (w.contract.weeksLeft === 0) w.morale = Math.max(10, w.morale - 15);
+        }
+      });
+      if (exclusiveWages > 0) {
+        addFinanceEntry(`Salaires exclusifs (Sem. ${state.week})`, -exclusiveWages);
+      }
+
+      state.rivalPromotions.forEach(rp => {
+        const delta = Math.floor(Math.random() * 3) - 1;
+        rp.reputation = Math.max(10, Math.min(98, rp.reputation + delta));
+      });
+
+      state.promises.forEach(p => {
+        if (p.status === "active" && state.week > p.deadlineWeek) {
+          p.status = "broken";
+          const w = state.wrestlers.find(x => x.id === p.wrestlerId);
+          if (w) w.morale = Math.max(5, w.morale - 25);
+        }
+      });
     }
-  });
-  if (exclusiveWages > 0) {
-    addFinanceEntry(`Salaires exclusifs (Sem. ${state.week})`, -exclusiveWages);
   }
-
-  state.rivalPromotions.forEach(rp => {
-    const delta = Math.floor(Math.random() * 3) - 1;
-    rp.reputation = Math.max(10, Math.min(98, rp.reputation + delta));
-  });
-
-  state.promises.forEach(p => {
-    if (p.status === "active" && state.week > p.deadlineWeek) {
-      p.status = "broken";
-      const w = state.wrestlers.find(x => x.id === p.wrestlerId);
-      if (w) w.morale = Math.max(5, w.morale - 25);
-    }
-  });
-
   save();
-};
+}
+
+function ensureDayAdvanceButtons() {
+  const topActions = document.querySelector(".topbar-actions");
+  const advWeekBtn = document.getElementById("advanceWeekBtn");
+  if (topActions && advWeekBtn && !document.getElementById("advanceDayBtn")) {
+    advWeekBtn.textContent = "+7j";
+    const dayBtn = document.createElement("button");
+    dayBtn.className = "pill-btn";
+    dayBtn.id = "advanceDayBtn";
+    dayBtn.textContent = "+1j";
+    dayBtn.title = "Avancer d'un jour";
+    dayBtn.onclick = () => advanceSimulationDays(1);
+    topActions.insertBefore(dayBtn, advWeekBtn);
+  }
+}
+
+document.getElementById("advanceWeekBtn").onclick = () => advanceSimulationDays(7);
 
 // RENDU GLOBAL
 function render() {
+  ensureDayAdvanceButtons();
   ensureUniverseExtUI();
 
-  const months = ["JANVIER", "FÉVRIER", "MARS", "AVRIL", "MAI", "JUIN", "JUILLET", "AOÛT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DÉCEMBRE"];
-  document.getElementById("currentDateLabel").textContent = `SEMAINE ${state.week} · ${months[Math.floor((state.week - 1) / 4) % 12]}`;
+  state.week = getWeekNumberFromDate(state.startDate, state.currentDate);
+  document.getElementById("currentDateLabel").textContent = `${formatFullDateFR(state.currentDate).toUpperCase()} · SEM. ${state.week}`;
   document.getElementById("fedAbbrBadge").textContent = `${state.promotion.abbr} · DIRECTION`;
   document.getElementById("promotionTitle").textContent = state.promotion.name;
   document.getElementById("activeDbName").textContent = state.dbName || "Défaut";
@@ -254,7 +351,9 @@ function render() {
   document.getElementById("reputation").textContent = state.promotion.reputation;
   document.getElementById("championSummary").textContent = `${state.titles.length} titre(s) actif(s)`;
 
-  const upcomingShows = state.shows.filter(s => s.status !== "Terminé").sort((a, b) => a.week - b.week);
+  const upcomingShows = state.shows
+    .filter(s => s.status !== "Terminé")
+    .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.week - b.week));
   const next = upcomingShows[0];
   const nextBox = document.getElementById("nextShow");
   if (next) {
@@ -263,7 +362,7 @@ function render() {
       ${avatarHTML(next.image, next.name)}
       <div class="card-main">
         <strong>${escapeHTML(next.name)} <span class="badge">${escapeHTML(next.type)}</span></strong>
-        <small>Semaine ${next.week} · ${escapeHTML(next.venue)} · ${(next.card || []).length} segment(s)</small>
+        <small>${escapeHTML(next.date || `Sem. ${next.week}`)} · ${escapeHTML(next.venue)} · ${(next.card || []).length} segment(s)</small>
       </div>
       <button class="primary-btn" id="dashBookBtn">Booker</button>
     `;
@@ -279,7 +378,6 @@ function render() {
   renderUniverse();
   renderTeamsPane();
   renderFederation();
-  bindTitleCardsClick();
 }
 
 function renderAlerts() {
@@ -316,7 +414,7 @@ function renderRoster() {
   });
 
   const rows = state.wrestlers.filter(w => {
-    const matchText = w.ringName.toLowerCase().includes(q) || (w.gimmick || "").toLowerCase().includes(q) || w.style.toLowerCase().includes(q) || (w.role || "").toLowerCase().includes(q);
+    const matchText = (w.ringName || "").toLowerCase().includes(q) || (w.gimmick || "").toLowerCase().includes(q) || (w.style || "").toLowerCase().includes(q) || (w.role || "").toLowerCase().includes(q);
     if (!matchText) return false;
     if (filter === "Face" || filter === "Heel") return w.alignment === filter;
     if (filter === "champ") return Boolean(heldTitlesMap[w.id]?.length);
@@ -360,6 +458,8 @@ function openWrestlerDetail(id) {
   if (!w) return;
   const dlg = document.getElementById("wrestlerDetailDialog");
   const held = state.titles.filter(t => t.holderId === w.id).map(t => t.name).join(", ") || "Aucun";
+  const nextAlign = w.alignment === "Face" ? "Heel" : w.alignment === "Heel" ? "Tweener" : "Face";
+
   document.getElementById("wrestlerDetailContent").innerHTML = `
     <div class="dialog-head">
       <div style="display:flex;gap:12px;align-items:center">
@@ -382,6 +482,13 @@ function openWrestlerDetail(id) {
       <div class="stat"><span>ÉTAT</span><strong>${w.morale}%</strong><small>Fatigue ${w.fatigue || 0}%${w.injuryWeeks ? ` · Blessé ${w.injuryWeeks}s` : ""}</small></div>
     </div>
     <div class="panel">
+      <h3>Booking & Gimmick (PWS)</h3>
+      <div class="two-col">
+        <button class="secondary-btn" id="turnAlignBtn">Turn → ${nextAlign}</button>
+        <button class="secondary-btn" id="changeGimmickBtn">Changer Gimmick</button>
+      </div>
+    </div>
+    <div class="panel">
       <h3>Contrat (${w.contract?.type === "exclusive" ? "Exclusif" : "PPA"} · ${euro(w.contract?.pay || 0)})</h3>
       <div class="two-col">
         <button class="secondary-btn" id="renewContractBtn">Prolonger (+24 sem.)</button>
@@ -390,6 +497,16 @@ function openWrestlerDetail(id) {
       <button class="danger-btn full" id="releaseWrestlerBtn">Libérer (retour Agents Libres)</button>
     </div>
   `;
+
+  document.getElementById("turnAlignBtn").onclick = () => {
+    w.alignment = nextAlign;
+    w.popularity = Math.min(100, (w.popularity || 40) + 2);
+    dlg.close(); save();
+  };
+  document.getElementById("changeGimmickBtn").onclick = () => {
+    const g = prompt("Nouveau gimmick :", w.gimmick || "");
+    if (g !== null) { w.gimmick = g.trim(); dlg.close(); save(); }
+  };
   document.getElementById("renewContractBtn").onclick = () => {
     w.contract.weeksLeft = (w.contract.weeksLeft || 0) + 24;
     w.morale = Math.min(100, w.morale + 10);
@@ -468,7 +585,7 @@ document.getElementById("wrestlerForm").addEventListener("submit", e => {
   save();
 });
 
-// SHOWS
+// SHOWS AVEC DATE RÉELLE
 document.querySelectorAll("#showTabs .seg").forEach(btn => {
   btn.onclick = () => {
     document.querySelectorAll("#showTabs .seg").forEach(b => b.classList.remove("active"));
@@ -483,7 +600,9 @@ function renderShows() {
   list.innerHTML = "";
   const filtered = state.shows
     .filter(s => currentShowFilter === "completed" ? s.status === "Terminé" : s.status !== "Terminé")
-    .sort((a, b) => currentShowFilter === "completed" ? b.week - a.week : a.week - b.week);
+    .sort((a, b) => currentShowFilter === "completed"
+      ? (b.date || "").localeCompare(a.date || "") || (b.week - a.week)
+      : (a.date || "").localeCompare(b.date || "") || (a.week - b.week));
 
   if (!filtered.length) {
     list.innerHTML = `<div class="empty-card">${currentShowFilter === "completed" ? "Aucun show terminé." : "Aucun show programmé."}</div>`;
@@ -500,7 +619,7 @@ function renderShows() {
       ${avatarHTML(s.image, s.name)}
       <div class="card-main">
         <strong>${escapeHTML(s.name)} <span class="badge ${s.type === "PPV" ? "gold" : ""}">${escapeHTML(s.type)}</span></strong>
-        <small>Semaine ${s.week} · ${escapeHTML(s.venue)} (${s.capacity} pl.)</small>
+        <small>${escapeHTML(s.date || `Sem. ${s.week}`)} · ${escapeHTML(s.venue)} (${s.capacity} pl.)</small>
         <small style="display:block">${s.status === "Terminé" ? `Affluence : ${s.result?.attendance || 0} · Bilan : ${euro(s.result?.net || 0)}` : `${(s.card || []).length} segment(s)`}</small>
       </div>
       ${rightAction}
@@ -517,6 +636,18 @@ document.getElementById("addShowBtn").onclick = () => {
   const form = document.getElementById("showForm");
   form.reset();
   document.getElementById("showPreview").src = "";
+  let dateInput = form.querySelector('[name="showDate"]');
+  if (!dateInput) {
+    const lbl = document.createElement("label");
+    lbl.textContent = "Date réelle du show";
+    dateInput = document.createElement("input");
+    dateInput.type = "date";
+    dateInput.name = "showDate";
+    lbl.appendChild(dateInput);
+    const weekField = form.elements.week?.closest("label");
+    if (weekField) weekField.parentNode.insertBefore(lbl, weekField);
+  }
+  dateInput.value = state.currentDate;
   form.elements.week.value = state.week;
   document.getElementById("showDialog").showModal();
 };
@@ -524,20 +655,35 @@ document.getElementById("addShowBtn").onclick = () => {
 document.getElementById("showForm").addEventListener("submit", e => {
   e.preventDefault();
   const f = new FormData(e.target);
+  const chosenDate = f.get("showDate") || state.currentDate;
+  const computedWeek = f.get("showDate")
+    ? getWeekNumberFromDate(state.startDate, chosenDate)
+    : Math.max(1, +f.get("week"));
+
   state.shows.push({
-    id: crypto.randomUUID(), name: f.get("name").trim(), image: (f.get("imageUrl") || "").trim(),
-    type: f.get("type"), week: Math.max(1, +f.get("week")), venue: (f.get("venue") || "Arène locale").trim(),
-    capacity: Math.max(100, +f.get("capacity")), ticketPrice: Math.max(5, +f.get("ticketPrice")),
-    status: "Programmé", card: [], result: null
+    id: crypto.randomUUID(),
+    name: f.get("name").trim(),
+    image: (f.get("imageUrl") || "").trim(),
+    type: f.get("type"),
+    date: chosenDate,
+    week: computedWeek,
+    venue: (f.get("venue") || "Arène locale").trim(),
+    capacity: Math.max(100, +f.get("capacity")),
+    ticketPrice: Math.max(5, +f.get("ticketPrice")),
+    status: "Programmé",
+    card: [],
+    result: null
   });
   document.getElementById("showDialog").close();
   save();
 });
 
-// BOOKING AVANCÉ PWS PC
+// BOOKING AVANCÉ PWS PC + AUTO-BOOKING
 function renderBooking() {
   const sel = document.getElementById("bookingShowSelect");
-  const upcoming = state.shows.filter(s => s.status !== "Terminé").sort((a, b) => a.week - b.week);
+  const upcoming = state.shows
+    .filter(s => s.status !== "Terminé")
+    .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.week - b.week));
   sel.innerHTML = "";
 
   if (!upcoming.length) {
@@ -550,7 +696,7 @@ function renderBooking() {
   upcoming.forEach(s => {
     const o = document.createElement("option");
     o.value = s.id;
-    o.textContent = `Sem. ${s.week} — ${s.name} (${s.type})`;
+    o.textContent = `${s.date || `Sem. ${s.week}`} — ${s.name} (${s.type})`;
     sel.appendChild(o);
   });
 
@@ -559,7 +705,19 @@ function renderBooking() {
 
   const show = upcoming.find(s => s.id === sel.value);
   document.getElementById("bookingWorkspace").classList.remove("hidden");
-  document.getElementById("bookingShowMeta").textContent = `${show.venue} · Capacité ${show.capacity} · Billet ${show.ticketPrice}€`;
+  document.getElementById("bookingShowMeta").textContent = `${show.date || `Sem. ${show.week}`} · ${show.venue} · Capacité ${show.capacity} · Billet ${show.ticketPrice}€`;
+
+  // Bouton Auto-Book PWS
+  const addSegBtn = document.getElementById("addSegmentBtn");
+  if (addSegBtn && addSegBtn.parentElement && !document.getElementById("autoBookShowBtn")) {
+    const autoBtn = document.createElement("button");
+    autoBtn.type = "button";
+    autoBtn.className = "secondary-btn";
+    autoBtn.id = "autoBookShowBtn";
+    autoBtn.textContent = "🤖 Auto-Book";
+    autoBtn.onclick = () => autoBookShow(show);
+    addSegBtn.parentElement.insertBefore(autoBtn, addSegBtn);
+  }
 
   const card = show.card || [];
   document.getElementById("cardCount").textContent = card.length;
@@ -567,7 +725,7 @@ function renderBooking() {
   list.innerHTML = "";
 
   if (!card.length) {
-    list.innerHTML = `<div class="empty-card">La carte est vide. Ajoute des matchs et angles pour ton show.</div>`;
+    list.innerHTML = `<div class="empty-card">La carte est vide. Ajoute des matchs/angles ou lance Auto-Book.</div>`;
   } else {
     card.forEach((seg, idx) => {
       const isMainEvent = idx === card.length - 1;
@@ -588,7 +746,7 @@ function renderBooking() {
     });
   }
 
-  const avgPop = state.wrestlers.length ? state.wrestlers.reduce((a, b) => a + b.popularity, 0) / state.wrestlers.length : 35;
+  const avgPop = state.wrestlers.length ? state.wrestlers.reduce((a, b) => a + (b.popularity || 40), 0) / state.wrestlers.length : 35;
   const tv = getActiveBroadcaster();
   const fillRate = Math.min(1, Math.max(0.25, (state.promotion.reputation * 0.6 + avgPop * 0.5) / 100));
   const estAttendance = Math.round(show.capacity * fillRate);
@@ -604,6 +762,76 @@ function renderBooking() {
 
   document.getElementById("estRevenue").textContent = `${euro(estRev)} (~${estAttendance} spect.)`;
   document.getElementById("estCost").textContent = euro(prodCost + ppaWages);
+}
+
+function autoBookShow(show) {
+  const pool = state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent");
+  if (pool.length < 2) return alert("Il faut au moins 2 catcheurs disponibles pour Auto-Book.");
+
+  const agents = state.wrestlers.filter(w => w.role === "Road Agent" || (w.psychology || 0) >= 80);
+  const defaultAgentId = agents[0]?.id || "";
+  const used = new Set();
+  const newCard = [];
+
+  // 1. Rivalités actives d'abord
+  state.rivalries.forEach(riv => {
+    const w1 = pool.find(w => w.id === riv.w1 && !used.has(w.id));
+    const w2 = pool.find(w => w.id === riv.w2 && !used.has(w.id));
+    if (w1 && w2) {
+      used.add(w1.id); used.add(w2.id);
+      const favA = overallOf(w1) >= overallOf(w2);
+      newCard.push({
+        id: crypto.randomUUID(),
+        kind: "match",
+        matchType: "1v1",
+        duration: 15,
+        w1: w1.id,
+        w2: w2.id,
+        w3: "",
+        w4: "",
+        roadAgentId: defaultAgentId,
+        winnerSide: favA ? "A" : "B",
+        finish: "clean",
+        titleId: riv.titleId || "",
+        rivalryId: riv.id
+      });
+    }
+  });
+
+  // 2. Compléter avec des matchs simples jusqu'à épuiser le pool
+  const remaining = pool.filter(w => !used.has(w.id));
+  while (remaining.length >= 2 && newCard.length < 4) {
+    const a = remaining.shift();
+    const b = remaining.shift();
+    const favA = overallOf(a) >= overallOf(b);
+    newCard.push({
+      id: crypto.randomUUID(),
+      kind: "match",
+      matchType: "1v1",
+      duration: 10,
+      w1: a.id,
+      w2: b.id,
+      w3: "",
+      w4: "",
+      roadAgentId: defaultAgentId,
+      winnerSide: favA ? "A" : "B",
+      finish: "clean",
+      titleId: "",
+      rivalryId: ""
+    });
+  }
+
+  // Mettre le match le plus fort en Main Event (dernier segment)
+  newCard.sort((s1, s2) => {
+    const p1 = (overallOf(state.wrestlers.find(x => x.id === s1.w1) || {}) + overallOf(state.wrestlers.find(x => x.id === s1.w2) || {})) + (s1.titleId ? 25 : 0);
+    const p2 = (overallOf(state.wrestlers.find(x => x.id === s2.w1) || {}) + overallOf(state.wrestlers.find(x => x.id === s2.w2) || {})) + (s2.titleId ? 25 : 0);
+    return p1 - p2;
+  });
+  if (newCard.length) newCard[newCard.length - 1].duration = 20;
+
+  show.card = [...(show.card || []), ...newCard];
+  save();
+  renderBooking();
 }
 
 document.getElementById("bookingShowSelect").addEventListener("change", e => { selectedBookingShowId = e.target.value; renderBooking(); });
@@ -758,6 +986,7 @@ document.getElementById("runShowBtn").onclick = () => {
         const titleMatchEntry = {
           id: crypto.randomUUID(),
           week: state.week,
+          date: show.date || state.currentDate,
           showName: show.name,
           matchLabel: formatSegmentTitle(seg),
           winnerNames: winnerIds.map(wName),
@@ -942,15 +1171,21 @@ function renderUniverse() {
     const holder = state.wrestlers.find(w => w.id === t.holderId);
     const el = document.createElement("article");
     el.className = "item-card";
+    el.style.cursor = "pointer";
     el.innerHTML = `
       ${avatarHTML(t.image, "🏆")}
       <div class="card-main">
         <strong>${escapeHTML(t.name)}</strong>
         <small>Champion : <strong>${holder ? escapeHTML(holder.ringName) : "Vacant"}</strong> · Prestige ${t.prestige}/100 · Historique</small>
       </div>
-      <button class="icon-btn del-t">×</button>
+      <button class="icon-btn del-t" type="button">×</button>
     `;
-    el.querySelector(".del-t").onclick = () => { state.titles = state.titles.filter(x => x.id !== t.id); save(); };
+    el.querySelector(".del-t").onclick = ev => {
+      ev.stopPropagation();
+      state.titles = state.titles.filter(x => x.id !== t.id);
+      save();
+    };
+    el.onclick = () => openTitleHistory(t.id);
     tList.appendChild(el);
   });
 
@@ -1140,21 +1375,8 @@ function openTitleHistory(titleId) {
     </div>
   `;
 
-  dlg.showModal();
-}
-
-function bindTitleCardsClick() {
-  const tList = document.getElementById("titlesList");
-  if (!tList) return;
-  tList.querySelectorAll("article.item-card").forEach((card, idx) => {
-    const titleObj = state.titles[idx];
-    if (!titleObj) return;
-    card.style.cursor = "pointer";
-    card.onclick = ev => {
-      if (ev.target.closest(".del-t")) return;
-      openTitleHistory(titleObj.id);
-    };
-  });
+  if (typeof dlg.showModal === "function") dlg.showModal();
+  else dlg.setAttribute("open", "");
 }
 
 document.getElementById("addTitleBtn").onclick = () => {
@@ -1215,7 +1437,7 @@ document.getElementById("promiseForm").addEventListener("submit", e => {
   save();
 });
 
-// FÉDÉRATION, DIFFUSEURS TV & DATABASES
+// FÉDÉRATION, DIFFUSEURS TV & DATABASES (PWS + TEW JSON/CSV)
 function renderFederation() {
   document.getElementById("fedName").value = state.promotion.name;
   document.getElementById("fedAbbr").value = state.promotion.abbr;
@@ -1234,7 +1456,7 @@ function renderFederation() {
   log.innerHTML = state.finances.length
     ? state.finances.slice(0, 12).map(f => `
       <div class="item-card" style="padding:10px 13px">
-        <div class="card-main"><strong>${escapeHTML(f.label)}</strong><small>Semaine ${f.week}</small></div>
+        <div class="card-main"><strong>${escapeHTML(f.label)}</strong><small>${escapeHTML(f.date || `Semaine ${f.week}`)}</small></div>
         <strong style="color:${f.amount >= 0 ? "var(--green)" : "#ff737b"}">${f.amount >= 0 ? "+" : ""}${euro(f.amount)}</strong>
       </div>`).join("")
     : `<div class="empty-card">Aucune transaction enregistrée.</div>`;
@@ -1251,15 +1473,126 @@ document.getElementById("saveFedBtn").onclick = () => {
   alert("Paramètres enregistrés.");
 };
 
-// EXPORT / IMPORT DATABASE MODS
+function normalizeWorkerRecord(rawW) {
+  const clampStat = (v, fb) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fb;
+    return Math.max(0, Math.min(100, n <= 10 && fb > 20 ? Math.round(n * 10) : Math.round(n)));
+  };
+  const ringName = String(rawW.ringName || rawW.Ring_Name || rawW.Name || rawW.Worker_Name || rawW.name || "Talent").trim();
+  const alignRaw = String(rawW.alignment || rawW.Disposition || rawW.Face_Heel || "Face");
+  const alignment = /heel/i.test(alignRaw) ? "Heel" : /tween/i.test(alignRaw) ? "Tweener" : "Face";
+
+  return {
+    id: crypto.randomUUID(),
+    image: String(rawW.image || rawW.Picture || "").trim(),
+    ringName,
+    realName: String(rawW.realName || rawW.Real_Name || "").trim(),
+    gimmick: String(rawW.gimmick || rawW.Gimmick || "").trim(),
+    finisher: String(rawW.finisher || rawW.Finisher || "Finisher").trim(),
+    role: String(rawW.role || rawW.Role || "Wrestler").trim(),
+    age: Math.max(16, Math.min(80, Number(rawW.age || rawW.Age || 28) || 28)),
+    alignment,
+    style: String(rawW.style || rawW.Style || rawW.Wrestling_Style || "Polyvalent").trim(),
+    inRing: clampStat(rawW.inRing ?? rawW.In_Ring ?? rawW.Wrestling ?? rawW.Basics, 72),
+    psychology: clampStat(rawW.psychology ?? rawW.Psychology, 72),
+    charisma: clampStat(rawW.charisma ?? rawW.Charisma ?? rawW.Star_Quality, 70),
+    mic: clampStat(rawW.mic ?? rawW.Microphone ?? rawW.Mic, 68),
+    stamina: clampStat(rawW.stamina ?? rawW.Stamina ?? rawW.Resilience, 72),
+    popularity: clampStat(rawW.popularity ?? rawW.Popularity ?? rawW.Overness, 45),
+    morale: clampStat(rawW.morale ?? rawW.Morale, 85),
+    fatigue: 0,
+    injuryWeeks: 0,
+    wins: 0,
+    losses: 0,
+    contract: {
+      type: rawW.contract?.type === "ppa" ? "ppa" : "exclusive",
+      pay: Math.max(10000, Number(rawW.contract?.pay || rawW.askingPay || rawW.Pay || 250000) || 250000),
+      weeksLeft: Math.max(1, Number(rawW.contract?.weeksLeft || 24) || 24)
+    },
+    askingPay: Math.max(10000, Number(rawW.askingPay || rawW.Pay || 250000) || 250000)
+  };
+}
+
+function parseCSVRows(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length < 2) return [];
+  const sep = lines[0].includes(";") ? ";" : ",";
+  const headers = lines[0].split(sep).map(h => h.trim().replace(/^"|"$/g, ""));
+  return lines.slice(1).map(line => {
+    const cols = line.split(sep).map(c => c.trim().replace(/^"|"$/g, ""));
+    const obj = {};
+    headers.forEach((h, idx) => { obj[h] = cols[idx] ?? ""; });
+    return obj;
+  });
+}
+
+function applyImportedDatabase(db, labelName) {
+  const nextState = structuredClone(defaults);
+  nextState.dbName = db.meta?.name || db.Name || labelName;
+  if (db.startDate || db.Start_Date) {
+    nextState.startDate = db.startDate || db.Start_Date;
+    nextState.currentDate = nextState.startDate;
+  }
+
+  if (Array.isArray(db.matchTypes) && db.matchTypes.length) nextState.matchTypes = db.matchTypes;
+  if (Array.isArray(db.broadcasters) && db.broadcasters.length) nextState.broadcasters = db.broadcasters;
+  if (Array.isArray(db.rivalPromotions) && db.rivalPromotions.length) nextState.rivalPromotions = db.rivalPromotions;
+  if (Array.isArray(db.angleTemplates) && db.angleTemplates.length) nextState.angleTemplates = db.angleTemplates;
+
+  // Support formats PWS & TEW (JSON / CSV)
+  const rawRoster = db.starterRoster || db.wrestlers || db.workers || db.Worker || [];
+  const rawFreeAgents = db.freeAgents || db.free_agents || [];
+  const rawTitles = db.starterTitles || db.titles || db.championships || db.Titles || [];
+  const rawTeams = db.starterTeams || db.teams || db.tagTeams || [];
+
+  if (Array.isArray(rawRoster) && rawRoster.length) {
+    nextState.wrestlers = rawRoster.map(normalizeWorkerRecord);
+  }
+  if (Array.isArray(rawFreeAgents) && rawFreeAgents.length) {
+    nextState.freeAgents = rawFreeAgents.map(normalizeWorkerRecord);
+  }
+  if (Array.isArray(rawTitles) && rawTitles.length) {
+    nextState.titles = rawTitles.map(t => {
+      const titleName = String(t.name || t.Name || t.Title_Name || "Championship").trim();
+      const holderName = String(t.holderName || t.Champion || t.Current_Champion || "").trim();
+      const holder = nextState.wrestlers.find(w => w.ringName.toLowerCase() === holderName.toLowerCase());
+      return {
+        id: crypto.randomUUID(),
+        name: titleName,
+        image: "",
+        prestige: Math.max(10, Math.min(100, Number(t.prestige || t.Prestige || 75) || 75)),
+        holderId: holder ? holder.id : "",
+        history: holder ? [{ id: crypto.randomUUID(), holderId: holder.id, holderName: holder.ringName, startWeek: 1, endWeek: null, showName: "Import Database" }] : [],
+        titleMatches: []
+      };
+    });
+  }
+  if (Array.isArray(rawTeams) && rawTeams.length) {
+    nextState.teams = rawTeams.map(tm => ({
+      id: crypto.randomUUID(),
+      name: String(tm.name || tm.Name || "Team").trim(),
+      members: Array.isArray(tm.members) ? tm.members : String(tm.members || tm.Members || "").split("|").map(s => s.trim()).filter(Boolean),
+      type: String(tm.type || "Tag")
+    }));
+  }
+
+  state = nextState;
+  save();
+  alert(`Database "${state.dbName}" chargée (${state.wrestlers.length} talents, ${state.titles.length} titres).`);
+}
+
 document.getElementById("exportDbBtn").onclick = () => {
   const dbExport = {
-    meta: { name: `${state.promotion.name} Custom DB`, author: state.promotion.owner, exportedWeek: state.week },
+    meta: { name: `${state.promotion.name} Custom DB`, author: state.promotion.owner, exportedWeek: state.week, date: state.currentDate },
+    startDate: state.startDate,
     matchTypes: state.matchTypes,
     broadcasters: state.broadcasters,
     rivalPromotions: state.rivalPromotions,
+    angleTemplates: state.angleTemplates,
     starterRoster: state.wrestlers,
     freeAgents: state.freeAgents,
+    starterTeams: state.teams,
     starterTitles: state.titles.map(t => ({ name: t.name, prestige: t.prestige, holderName: wName(t.holderId) }))
   };
   const blob = new Blob([JSON.stringify(dbExport, null, 2)], { type: "application/json" });
@@ -1269,54 +1602,41 @@ document.getElementById("exportDbBtn").onclick = () => {
   URL.revokeObjectURL(url);
 };
 
-document.getElementById("importDbFile").onchange = async e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    const db = JSON.parse(await file.text());
-    if (!db.meta && !db.starterRoster && !db.freeAgents) throw Error("Database invalide");
-    if (confirm(`Charger la Database "${db.meta?.name || file.name}" ? Cela remplacera le monde actuel.`)) {
-      state = structuredClone(defaults);
-      state.dbName = db.meta?.name || file.name;
-      if (Array.isArray(db.matchTypes)) state.matchTypes = db.matchTypes;
-      if (Array.isArray(db.broadcasters)) state.broadcasters = db.broadcasters;
-      if (Array.isArray(db.rivalPromotions)) state.rivalPromotions = db.rivalPromotions;
-      if (Array.isArray(db.freeAgents)) state.freeAgents = db.freeAgents;
-      if (Array.isArray(db.starterRoster)) {
-        state.wrestlers = db.starterRoster.map(w => ({
-          id: crypto.randomUUID(), image: "", fatigue: 0, injuryWeeks: 0, wins: 0, losses: 0,
-          contract: { type: "exclusive", pay: 250000, weeksLeft: 24 }, ...w
-        }));
+const importDbEl = document.getElementById("importDbFile");
+if (importDbEl) {
+  importDbEl.setAttribute("accept", ".json,.csv,application/json,text/csv");
+  importDbEl.onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      if (file.name.toLowerCase().endsWith(".csv")) {
+        const rows = parseCSVRows(content);
+        if (!rows.length) throw Error("CSV vide");
+        if (confirm(`Charger le CSV "${file.name}" (${rows.length} talents) ? Cela remplacera le monde actuel.`)) {
+          applyImportedDatabase({ meta: { name: file.name }, starterRoster: rows }, file.name);
+        }
+      } else {
+        const db = JSON.parse(content);
+        const hasAnyData = db.meta || db.starterRoster || db.freeAgents || db.wrestlers || db.workers || db.Worker || db.titles || db.championships;
+        if (!hasAnyData) throw Error("Database invalide");
+        if (confirm(`Charger la Database "${db.meta?.name || db.Name || file.name}" ? Cela remplacera le monde actuel.`)) {
+          applyImportedDatabase(db, file.name);
+        }
       }
-      if (Array.isArray(db.starterTitles)) {
-        state.titles = db.starterTitles.map(t => {
-          const h = state.wrestlers.find(w => w.ringName === t.holderName);
-          return {
-            id: crypto.randomUUID(),
-            name: t.name,
-            image: "",
-            prestige: t.prestige || 70,
-            holderId: h ? h.id : "",
-            history: h ? [{ id: crypto.randomUUID(), holderId: h.id, holderName: h.ringName, startWeek: state.week, endWeek: null, showName: "Import Database" }] : [],
-            titleMatches: []
-          };
-        });
-      }
-      save();
-      alert("Database chargée avec succès !");
+    } catch {
+      alert("Fichier Database invalide. Utilise un fichier .json (PWS / TEW exporté) ou .csv.");
     }
-  } catch {
-    alert("Fichier Database JSON invalide.");
-  }
-  e.target.value = "";
-};
+    e.target.value = "";
+  };
+}
 
 // EXPORT / IMPORT / RESET SAUVEGARDE
 document.getElementById("exportBtn").onclick = () => {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = url; a.download = `PWSMobile-Semaine${state.week}.json`; a.click();
+  a.href = url; a.download = `PWSMobile-${state.currentDate}.json`; a.click();
   URL.revokeObjectURL(url);
 };
 
