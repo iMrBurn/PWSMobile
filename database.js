@@ -106,5 +106,14 @@ const DEFAULT_DATABASE = {
   ],
   starterRivalries: [
     { w1Name: "Alex Mercer", w2Name: "Damian Vance", heat: 65, titleName: "PWS World Heavyweight Championship" }
+  ],
+  angleTemplates: [
+    { id: "promo_faceoff", name: "Face-à-face au micro", heatGain: 10, popGain: 1 },
+    { id: "contract_signing", name: "Signature de contrat", heatGain: 12, popGain: 1 },
+    { id: "backstage_attack", name: "Attaque / Embuscade", heatGain: 14, popGain: 2 },
+    { id: "title_challenge", name: "Défi de championnat", heatGain: 11, popGain: 1 }
+  ],
+  starterTeams: [
+    { name: "The Syndicate", members: ["Damian Vance", "Viktor Korolev"], type: "Tag" }
   ]
 };

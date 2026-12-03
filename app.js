@@ -1140,8 +1140,217 @@ document.getElementById("resetBtn").onclick = () => {
 bindImagePicker("wrestlerImageFile", "wrestlerPreview", '#wrestlerForm [name="imageUrl"]');
 bindImagePicker("showImageFile", "showPreview", '#showForm [name="imageUrl"]');
 bindImagePicker("titleImageFile", "titlePreview", '#titleForm [name="imageUrl"]');
+// HISTORIQUE COMPLET DES CHAMPIONS ET DES MATCHS DE TITRE
+function ensureTitleHistoryModal() {
+  if (!document.getElementById("titleHistoryDialog")) {
+    const dlg = document.createElement("dialog");
+    dlg.id = "titleHistoryDialog";
+    dlg.innerHTML = `<div id="titleHistoryContent"></div>`;
+    document.body.appendChild(dlg);
+  }
+}
 
+function openTitleHistory(titleId) {
+  ensureTitleHistoryModal();
+  const t = state.titles.find(x => x.id === titleId);
+  if (!t) return;
+
+  const dlg = document.getElementById("titleHistoryDialog");
+  const currentHolder = state.wrestlers.find(w => w.id === t.holderId);
+  const history = Array.isArray(t.history) ? t.history : [];
+  const matches = Array.isArray(t.titleMatches) ? t.titleMatches : [];
+
+  // Rétrocompatibilité si un ancien règne n'a que { holderName, week }
+  const reignsHTML = history.length
+    ? history.map((r, idx) => {
+        const start = r.startWeek ?? r.week ?? 1;
+        const endText = r.endWeek ? `Sem. ${r.endWeek}` : (idx === 0 && currentHolder ? "Règne actuel" : "Terminé");
+        const duration = r.endWeek ? `${Math.max(1, r.endWeek - start)} sem.` : `Sem. ${start}`;
+        return `
+          <div class="segment-res">
+            <strong>#${history.length - idx} · ${escapeHTML(r.holderName || "Champion")}</strong>
+            <p class="muted">Sem. ${start} → ${escapeHTML(endText)} (${escapeHTML(duration)})${r.showName ? ` · ${escapeHTML(r.showName)}` : ""}</p>
+          </div>
+        `;
+      }).join("")
+    : `<p class="muted">Aucun historique de règne enregistré pour le moment.</p>`;
+
+  const matchesHTML = matches.length
+    ? matches.map(m => `
+        <div class="segment-res">
+          <strong>${escapeHTML(m.matchLabel)} — ${m.rating}/100</strong>
+          <p class="muted">
+            Sem. ${m.week} (${escapeHTML(m.showName || "Show")}) · Vainqueur : <strong>${escapeHTML((m.winnerNames || []).join(" & ") || "Aucun")}</strong>
+            ${m.loserNames?.length ? ` · Contre : ${escapeHTML(m.loserNames.join(" & "))}` : ""}
+            · ${escapeHTML(m.finish || "")}${m.changedHands ? ` · <span style="color:#ffd166">Nouveau champion !</span>` : ""}
+          </p>
+        </div>
+      `).join("")
+    : `<p class="muted">Aucun match de championnat disputé pour cette ceinture.</p>`;
+
+  document.getElementById("titleHistoryContent").innerHTML = `
+    <div class="dialog-head">
+      <div style="display:flex;gap:12px;align-items:center">
+        ${avatarHTML(t.image, "🏆")}
+        <div>
+          <div class="eyebrow">PRESTIGE ${t.prestige}/100 · CHAMPIONNAT</div>
+          <h2>${escapeHTML(t.name)}</h2>
+        </div>
+      </div>
+      <button class="close-btn" type="button" onclick="document.getElementById('titleHistoryDialog').close()">✕</button>
+    </div>
+    <p class="muted"><strong>Champion actuel :</strong> ${currentHolder ? escapeHTML(currentHolder.ringName) : "Vacant"}</p>
+
+    <div class="panel">
+      <h3>Historique des champions (${history.length})</h3>
+      ${reignsHTML}
+    </div>
+
+    <div class="panel">
+      <h3>Historique des matchs de titre (${matches.length})</h3>
+      ${matchesHTML}
+    </div>
+  `;
+
+  dlg.showModal();
+}
+
+function bindTitleCardsClick() {
+  const tList = document.getElementById("titlesList");
+  if (!tList) return;
+  tList.querySelectorAll("article.item-card").forEach((card, idx) => {
+    const titleObj = state.titles[idx];
+    if (!titleObj) return;
+    card.style.cursor = "pointer";
+    card.onclick = ev => {
+      if (ev.target.closest(".del-t")) return;
+      openTitleHistory(titleObj.id);
+    };
+  });
+}
+
+const _prevRenderFn = typeof render === "function" ? render : null;
+if (_prevRenderFn) {
+  render = function () {
+    _prevRenderFn();
+    bindTitleCardsClick();
+  };
+}
 render();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+// EXTENSIONS PWS : ÉQUIPES, HISTORIQUE TITRES & ÉDITEUR DATABASE
+if (!Array.isArray(state.teams)) state.teams = [];
+if (!Array.isArray(state.angleTemplates)) state.angleTemplates = structuredClone(DEFAULT_DATABASE.angleTemplates || []);
+
+function ensureUniverseExtUI() {
+  const uTabs = document.getElementById("universeTabs");
+  if (uTabs && !uTabs.querySelector('[data-utab="teams"]')) {
+    const btn = document.createElement("button");
+    btn.className = "seg";
+    btn.dataset.utab = "teams";
+    btn.textContent = "Équipes";
+    uTabs.appendChild(btn);
+
+    const pane = document.createElement("div");
+    pane.id = "utab-teams";
+    pane.className = "utab-pane hidden";
+    pane.innerHTML = `
+      <div class="section-head" style="margin-top:6px">
+        <h3>Tag Teams & Stables</h3>
+        <button class="primary-btn" id="quickAddTeamBtn">＋ Équipe</button>
+      </div>
+      <div id="teamsList" class="list"></div>
+    `;
+    document.getElementById("universe").appendChild(pane);
+
+    btn.onclick = () => {
+      uTabs.querySelectorAll(".seg").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".utab-pane").forEach(p => p.classList.add("hidden"));
+      pane.classList.remove("hidden");
+      renderTeamsPane();
+    };
+
+    document.getElementById("quickAddTeamBtn").onclick = () => {
+      if (state.wrestlers.length < 2) return alert("Il faut au moins 2 talents dans le roster.");
+      const name = prompt("Nom de l'équipe ou du clan :");
+      if (!name || !name.trim()) return;
+      const m1 = state.wrestlers[0].ringName;
+      const m2 = state.wrestlers[1].ringName;
+      state.teams.push({ id: crypto.randomUUID(), name: name.trim(), members: [m1, m2], type: "Tag" });
+      save();
+      renderTeamsPane();
+    };
+  }
+}
+
+function renderTeamsPane() {
+  const list = document.getElementById("teamsList");
+  if (!list) return;
+  if (!state.teams.length) {
+    list.innerHTML = `<div class="empty-card">Aucune équipe ou faction enregistrée.</div>`;
+    return;
+  }
+list.innerHTML = state.teams.map((tm, i) => `
+    <article class="item-card">
+      <div class="avatar">👥</div>
+      <div class="card-main">
+        <strong>${escapeHTML(tm.name)} <span class="badge">${escapeHTML(tm.type || "Tag")}</span></strong>
+        <small>Membres : ${escapeHTML((tm.members || []).join(", "))}</small>
+      </div>
+      <button class="icon-btn del-tm" data-idx="${i}">×</button>
+    </article>
+  `).join("");
+
+  list.querySelectorAll(".del-tm").forEach(b => {
+    b.onclick = () => { state.teams.splice(+b.dataset.idx, 1); save(); renderTeamsPane(); };
+  });
+}
+
+const _origRender = render;
+render = function () {
+  ensureUniverseExtUI();
+  _origRender();
+  renderTeamsPane();
+};
+if (seg.kind === "match" && titleObj) {
+  titleObj.history = titleObj.history || [];
+  titleObj.titleMatches = titleObj.titleMatches || [];
+
+  const titleMatchEntry = {
+    id: crypto.randomUUID(),
+    week: state.week,
+    showName: show.name,
+    matchLabel: formatSegmentTitle(seg),
+    winnerNames: winnerIds.map(wName),
+    loserNames: loserIds.map(wName),
+    finish: seg.finish,
+    rating: segRating,
+    changedHands: false
+  };
+
+  if (winnerIds.length && seg.finish !== "dq") {
+    const newChampId = winnerIds[0];
+    const prevHolder = state.wrestlers.find(x => x.id === titleObj.holderId);
+    if (titleObj.holderId !== newChampId) {
+      if (prevHolder) {
+        const lastReign = titleObj.history.find(r => r.holderId === prevHolder.id && !r.endWeek);
+        if (lastReign) lastReign.endWeek = state.week;
+      }
+      titleObj.history.unshift({
+        id: crypto.randomUUID(),
+        holderId: newChampId,
+        holderName: wName(newChampId),
+        startWeek: state.week,
+        endWeek: null,
+        showName: show.name
+      });
+      titleObj.holderId = newChampId;
+      titleMatchEntry.changedHands = true;
+    }
+  }
+
+  titleObj.titleMatches.unshift(titleMatchEntry);
 }
