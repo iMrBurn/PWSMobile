@@ -145,6 +145,11 @@ function openShowReport(data) {
           <div><span>Bilan net</span><strong style="color:${data.net >= 0 ? "var(--green)" : "#ff737b"}">${euro(data.net)}</strong></div>
           <div><span>Réputation</span><strong>${data.repDelta > 0 ? "+" : ""}${data.repDelta}</strong></div>
         </div>
+        ${data.eco ? `<div class="rp-grid" style="margin-top:8px">
+          <div><span>Billetterie</span><strong>${euro(data.eco.ticketIncome)}</strong></div>
+          <div><span>${data.eco.ppvBuys ? "Achats PPV" : "Audience TV"}</span><strong>${data.eco.ppvBuys ? data.eco.ppvBuys.toLocaleString("fr-FR") : data.eco.viewers.toFixed(2) + " M"}</strong></div>
+          <div><span>${data.eco.ppvBuys ? "Recettes PPV" : "Merchandising"}</span><strong>${euro(data.eco.ppvBuys ? data.eco.ppvIncome : data.eco.merchIncome)}</strong></div>
+        </div>` : ""}
         ${best ? `<p class="muted">Meilleur segment : <strong>${escapeHTML(best.title)}</strong> (${best.starsLabel}).</p>` : ""}
         ${notes.length ? `<p class="muted">${notes.map(escapeHTML).join("<br>")}</p>` : ""}
       </div>`;
@@ -338,7 +343,7 @@ function renderStorylines() {
   const nb = document.getElementById("newArcBtn"); if (nb) nb.onclick = openNewArcDialog;
   const list = document.getElementById("storyList");
   if (!list) return;
-  const sugg = EX.suggestStorylines({ wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, teams: state.teams, week: state.week });
+  const sugg = (typeof relationSuggestions === "function" ? relationSuggestions() : []).concat(EX.suggestStorylines({ wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, teams: state.teams, week: state.week }));
   if (!sugg.length) {
     list.innerHTML = `<div class="empty-card">Pas d'idée pour l'instant. Charge l'univers de départ ou signe des talents Face et Heel.</div>`;
     return;
@@ -620,6 +625,7 @@ function renderMgmtExtras() {
 // Tick hebdomadaire appelé par app.js au changement de semaine
 function extrasWeeklyTick() {
   ensureExtrasState();
+  if (typeof lifeWeeklyTick === "function") lifeWeeklyTick();
   state.arcs.filter(a => a.status === "active").forEach(a => {
     const ids = [a.w1, a.w2, EX.ARC_TYPES[a.type].tag ? a.w3 : "", EX.ARC_TYPES[a.type].tag ? a.w4 : ""].filter(Boolean);
     if (!ids.every(id => state.wrestlers.some(w => w.id === id))) { a.status = "dropped"; pushNews(`📖 Arc annulé (un participant a quitté la compagnie) : ${a.name}.`); }

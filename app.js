@@ -335,6 +335,9 @@ function advanceSimulationDays(daysCount) {
       if (exclusiveWages > 0) {
         addFinanceEntry(`Salaires exclusifs (Sem. ${state.week})`, -exclusiveWages);
       }
+      // frais généraux : voyages, staff, locaux — proportionnels à la taille de la compagnie
+      const overhead = Math.round(exclusiveWages * 2.2 + Math.pow(state.promotion.reputation / 100, 3) * 400000000);
+      if (overhead > 0) addFinanceEntry(`Frais généraux (Sem. ${state.week})`, -overhead);
 
       state.rivalries.forEach(r => PWSEngine.rivalryWeeklyDecay(r, state.week));
       if (typeof extrasWeeklyTick === "function") extrasWeeklyTick();
@@ -540,6 +543,8 @@ function openWrestlerDetail(id) {
       <div class="stat"><span>POPULARITÉ</span><strong>${w.popularity}</strong></div>
       <div class="stat"><span>ÉTAT</span><strong>${w.morale}%</strong><small>Fatigue ${w.fatigue || 0}%${w.injuryWeeks ? ` · Blessé ${w.injuryWeeks}s` : ""}</small></div>
     </div>
+    ${w.finisher || (w.moves && w.moves.length) ? `<div class="segment-res"><strong>Prises</strong><p class="muted">${w.finisher ? "Finisher : <strong>" + escapeHTML(w.finisher) + "</strong>" : ""}${w.moves && w.moves.length ? "<br>Signatures : " + w.moves.map(escapeHTML).join(", ") : ""}</p></div>` : ""}
+    ${typeof lifeDetailHTML === "function" ? lifeDetailHTML(w) : ""}
     <div class="panel">
       <h3>Booking & Gimmick (PWS)</h3>
       <div class="two-col">
@@ -848,7 +853,8 @@ function renderBooking() {
   const tv = getActiveBroadcaster();
   const fillRate = Math.min(1, Math.max(0.25, (state.promotion.reputation * 0.6 + avgPop * 0.5) / 100));
   const estAttendance = Math.round(show.capacity * fillRate);
-  const estRev = estAttendance * show.ticketPrice * 100 + (show.type === "PPV" && tv ? Math.round(estAttendance * 1500 * tv.reach) : 0);
+  const estEco = PWSEngine.showEconomy({ type: show.type, reputation: state.promotion.reputation, rating: 65, capacity: show.capacity, ticketPrice: show.ticketPrice, participants: state.wrestlers.slice().sort((p, q) => q.popularity - p.popularity).slice(0, 6), broadcaster: tv, importance: ({ Unimportant: 0.5, Normal: 1, High: 1.2, Huge: 1.5 })[show.importance] || 1 });
+  const estRev = estEco.revenue;
 
   const usedIds = new Set(card.flatMap(c => PWSEngine.segIds(c, state.matchTypes)));
   let ppaWages = 0;
@@ -858,7 +864,7 @@ function renderBooking() {
   });
   const prodCost = PROD_COSTS[state.promotion.prodLevel || 1] * (show.type === "PPV" ? 2 : 1);
 
-  document.getElementById("estRevenue").textContent = `${euro(estRev)} (~${estAttendance} spect.)`;
+  document.getElementById("estRevenue").textContent = `${euro(estRev)} (~${estEco.attendance} spect.)`;
   document.getElementById("estCost").textContent = euro(prodCost + ppaWages);
   if (typeof renderBookingExtras === "function") renderBookingExtras(show);
 }
@@ -1067,7 +1073,9 @@ document.getElementById("runShowBtn").onclick = () => {
     const bonusTitle = titleObj ? (titleObj.prestige * 0.1) : 0;
     const bonusRivalry = rivObj ? (rivObj.heat * 0.08 + PWSEngine.rivalryStage(rivObj.heat).bonus) : 0;
     const bonusAgent = raObj ? Math.round((raObj.psychology - 60) * 0.2) : 0;
-    const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent;
+    const sideGroups = seg.kind === "match" ? sideIds : [[seg.w1, seg.w2]];
+    const bonusLife = (typeof relationBonus === "function" ? relationBonus(seg.kind === "match" ? sideIds : [[seg.w1], [seg.w2]]) : 0) + (seg.kind === "match" && typeof teamBonus === "function" ? teamBonus(sideGroups) : 0);
+    const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent + bonusLife;
 
     let sim;
     if (seg.kind === "promo" || seg.kind === "angle") {
@@ -1210,7 +1218,7 @@ document.getElementById("runShowBtn").onclick = () => {
       }
     }
 
-    const chemTag = chemBonus >= 5 ? " · ✨ Bonne alchimie" : chemBonus <= -4 ? " · ⚠ Mauvaise alchimie" : "";
+    const chemTag = (chemBonus + bonusLife) >= 5 ? " · ✨ Bonne alchimie" : (chemBonus + bonusLife) <= -4 ? " · ⚠ Mauvaise alchimie" : "";
     const outcomeText = winnerIds.length ? `Vainqueur : <strong>${escapeHTML(winnerIds.map(wName).join(" & "))}</strong>` : "Angle / Sans décision";
     const beatsHTML = (sim.beats || []).map(b => `<li class="beat beat-${b.type}"><span class="beat-t">${b.t}'</span> ${escapeHTML(b.text)}</li>`).join("");
     segReports.push({ title: formatSegmentTitle(seg), main: isMainEvent, stars: sim.stars, starsLabel: sim.starsLabel, rating: segRating, heat: sim.crowd.heat, crowd: sim.crowd.label, outcome: winnerIds.length ? winnerIds.map(wName).join(" & ") : "", finish: seg.finish, beats: sim.beats, notes: [chemTag.replace(/^ · /, ""), sim.botch ? "⚠ Accroc" : "", sim.magic ? "✨ Moment magique" : "", injuryNote.trim()].filter(Boolean) });
@@ -1235,38 +1243,41 @@ document.getElementById("runShowBtn").onclick = () => {
   const finalRating = Math.round(totalWeightedScore / totalWeight);
   const avgPop = state.wrestlers.length ? state.wrestlers.reduce((a, b) => a + b.popularity, 0) / state.wrestlers.length : 35;
   const tv = getActiveBroadcaster();
-  const fillRate = Math.min(1, Math.max(0.25, (state.promotion.reputation * 0.6 + avgPop * 0.5) / 100));
-  const attendance = Math.round(show.capacity * fillRate);
-  const ticketIncome = attendance * show.ticketPrice * 100;
-  const ppvBonus = (show.type === "PPV" && tv) ? Math.round(attendance * 1500 * tv.reach) : 0;
-  const merchIncome = Math.round(attendance * (finalRating / 10) * 100);
-
   let ppaWages = 0;
   usedWrestlers.forEach(id => {
     const w = state.wrestlers.find(x => x.id === id);
     if (w && w.contract?.type === "ppa") ppaWages += w.contract.pay || 0;
   });
-  const prodCost = PROD_COSTS[state.promotion.prodLevel || 1] * (show.type === "PPV" ? 2 : 1);
-  const net = ticketIncome + ppvBonus + merchIncome - ppaWages - prodCost;
-
+  const prodCost = Math.round(PROD_COSTS[state.promotion.prodLevel || 1] * (0.6 + state.promotion.reputation / 25) * (show.type === "PPV" ? 2 : 1));
+  const eco = PWSEngine.showEconomy({
+    type: show.type, reputation: state.promotion.reputation, rating: finalRating, capacity: show.capacity, ticketPrice: show.ticketPrice,
+    participants: [...usedWrestlers].map(id => state.wrestlers.find(x => x.id === id)).filter(Boolean), broadcaster: tv, avgPop,
+    importance: ({ Unimportant: 0.5, Normal: 1, High: 1.2, Huge: 1.5 })[show.importance] || 1, prodCost, ppaWages
+  });
+  const { attendance, net } = eco;
+  state.tvHistory = (state.tvHistory || []).concat([{ week: state.week, name: show.name, viewers: eco.viewers, type: show.type, rating: finalRating }]).slice(-30);
   addFinanceEntry(`Show : ${show.name} (${attendance} spect.)`, net);
 
-  if (finalRating >= 75) state.promotion.reputation = Math.min(100, state.promotion.reputation + 2);
-  else if (finalRating >= 60) state.promotion.reputation = Math.min(100, state.promotion.reputation + 1);
-  else if (finalRating < 45) state.promotion.reputation = Math.max(1, state.promotion.reputation - 1);
+  {
+    const pr = state.promotion;
+    const d = finalRating >= 75 ? 0.45 : finalRating >= 60 ? 0.2 : finalRating < 45 ? -0.5 : 0;
+    pr.repFrac = (pr.repFrac || 0) + (d > 0 ? d * Math.max(0.1, 1 - pr.reputation / 105) : d);
+    while (pr.repFrac >= 1) { pr.reputation = Math.min(100, pr.reputation + 1); pr.repFrac -= 1; }
+    while (pr.repFrac <= -1) { pr.reputation = Math.max(1, pr.reputation - 1); pr.repFrac += 1; }
+  }
 
   show.status = "Terminé";
-  show.result = { rating: finalRating, attendance, net };
+  show.result = { rating: finalRating, attendance, net, viewers: eco.viewers, ppvBuys: eco.ppvBuys, merch: eco.merchIncome, ticket: eco.ticketIncome, ppvIncome: eco.ppvIncome };
   state.lastShowRating = finalRating;
   if (typeof pushNews === "function") pushNews(`${show.name} : note ${finalRating}/100, ${attendance} spectateurs, ${euro(net)}.`);
-  if (typeof openShowReport === "function") openShowReport({ showName: show.name, rating: finalRating, attendance, capacity: show.capacity, net, repDelta: state.promotion.reputation - repBefore, segs: segReports });
+  if (typeof openShowReport === "function") openShowReport({ showName: show.name, eco, rating: finalRating, attendance, capacity: show.capacity, net, repDelta: state.promotion.reputation - repBefore, segs: segReports });
 
   const resBox = document.getElementById("matchResult");
   resBox.classList.remove("hidden");
   resBox.innerHTML = `
     <div class="eyebrow">RAPPORT PWS · NOTE GLOBALE ${finalRating}/100</div>
     <h3>${escapeHTML(show.name)} — ${finalRating}/100</h3>
-    <p><strong>Affluence :</strong> ${attendance} / ${show.capacity} · <strong>Bilan net :</strong> ${euro(net)}</p>
+    <p><strong>Affluence :</strong> ${attendance} / ${show.capacity} · <strong>Bilan net :</strong> ${euro(net)}${show.type === "PPV" ? ` · ${eco.ppvBuys.toLocaleString("fr-FR")} achats PPV` : ` · ${eco.viewers.toFixed(2)} M téléspectateurs`}</p>
     ${reportHTML.join("")}
   `;
 
@@ -1822,6 +1833,7 @@ function normalizeWorkerRecord(rawW) {
     brand: String(rawW.brand || "").trim(),
     push: String(rawW.push || "").trim(),
     traits: Array.isArray(rawW.traits) ? rawW.traits.slice(0, 8) : [],
+    moves: Array.isArray(rawW.moves) ? rawW.moves.slice(0, 10).map(String) : [],
     gender: rawW.gender === "F" ? "F" : "M",
     morale: clampStat(rawW.morale ?? rawW.Morale, 85),
     fatigue: 0,

@@ -440,6 +440,34 @@
     return { done, heat: st ? st.heat || 0 : 0, label: st ? st.label : "" };
   }
 
+
+  // ------------------------------------------------------------ ÉCONOMIE D'UN SHOW
+  /** Recettes détaillées : billetterie, audience TV, achats PPV, merchandising. Montants en centimes. */
+  function showEconomy(o) {
+    const rep = clamp(o.reputation ?? 50, 1, 100);
+    const ws = o.participants || [];
+    const rating = o.rating ?? 60;
+    const reach = (o.broadcaster && o.broadcaster.reach) || 0.8;
+    const pops = ws.map(w => w.popularity ?? 40).sort((a, b) => b - a);
+    const cardPop = pops.length ? avg(pops.slice(0, 4)) : (o.avgPop ?? 40);
+    const importance = o.importance || 1;
+    const fill = clamp((rep * 0.42 + cardPop * 0.5 + (rating - 60) * 0.25) / 100, 0.22, 1.05);
+    const capacity = o.capacity || 3000;
+    const attendance = Math.min(capacity, Math.round(capacity * fill));
+    const ticketIncome = attendance * (o.ticketPrice || 30) * 100;
+    const isPPV = o.type === "PPV";
+    // Audience : millions de téléspectateurs
+    const viewers = Math.round(((rep / 100) ** 2 * 1.9 * reach * (0.55 + rating / 100 * 0.9) * (0.7 + cardPop / 160) * (o.type === "TV" ? importance : 0.6)) * 100) / 100;
+    const ppvPrice = Math.round(20 + rep * 0.25);
+    const ppvBuys = isPPV ? Math.round((rep / 100) ** 2 * 330000 * (0.6 + reach * 0.4) * (0.6 + rating / 100 * 0.8) * (0.7 + cardPop / 130) * Math.min(1.3, importance)) : 0;
+    const ppvIncome = isPPV ? Math.round(ppvBuys * ppvPrice * 100 * 0.5) : 0;
+    // Merchandising : surtout les têtes d'affiche
+    const merchIncome = Math.round(ws.reduce((a, w) => a + ((w.popularity ?? 40) / 100) ** 2.2 * (rep / 100) * 1600 * 100, 0) * (0.7 + rating / 200) * (isPPV ? 1.5 : 1));
+    const prodCost = o.prodCost || 0, ppaWages = o.ppaWages || 0;
+    const revenue = ticketIncome + ppvIncome + merchIncome;
+    return { attendance, ticketIncome, viewers, ppvBuys, ppvPrice, ppvIncome, merchIncome, prodCost, ppaWages, revenue, net: revenue - prodCost - ppaWages };
+  }
+
   // ------------------------------------------------------------ PROMO
   const PROMO_LINES = {
     great: [
@@ -867,7 +895,7 @@
     return out;
   }
 
-  const api = { ARC_TYPES, newArc, arcStepSeg, arcAdvance, layoutOf, segSides, segIds, winnerIndex, mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
+  const api = { showEconomy, ARC_TYPES, newArc, arcStepSeg, arcAdvance, layoutOf, segSides, segIds, winnerIndex, mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PWSEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

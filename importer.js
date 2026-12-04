@@ -13,7 +13,7 @@
   // ----------------------------------------------------------- LECTURE
   const MAX_ROWS = 30000;
   const TEW9_CORE = ["tblWorker", "tblWorkerSkill", "tblWorkerOver", "tblFed", "tblContract", "tblBelt", "tblInfo"];
-  const TEW9_EXTRA = ["tblFedBrand", "tblTV", "tblCard", "tblBroadcaster", "tblBroadcasterSlot", "tblStoryline", "tblStorylineInvolved", "tblTeam", "tblStable"];
+  const TEW9_EXTRA = ["tblMoveSetArsenal", "tblWrestlingMove", "tblFedBrand", "tblTV", "tblCard", "tblBroadcaster", "tblBroadcasterSlot", "tblStoryline", "tblStorylineInvolved", "tblTeam", "tblStable"];
   const TEW9_TABLES = TEW9_CORE.concat(TEW9_EXTRA);
 
   function sniff(buffer) {
@@ -412,6 +412,9 @@
     });
 
     const brandNames = new Map((T.tblFedBrand ? T.tblFedBrand.rows : []).filter(b => String(b.FedUID) === String(cfg.fedId)).map(b => [num(b.Brand), String(b.Name)]));
+    const moveName = new Map((T.tblWrestlingMove ? T.tblWrestlingMove.rows : []).map(m => [m.UID, String(m.MoveName || "").trim()]));
+    const arsenal = new Map();
+    (T.tblMoveSetArsenal ? T.tblMoveSetArsenal.rows : []).forEach(r => { const a = arsenal.get(r.MoveSetUID) || arsenal.set(r.MoveSetUID, []).get(r.MoveSetUID); a.push({ n: moveName.get(r.Move), l: num(r.MoveLevel) }); });
     const top = (arr, n) => arr.filter(Number.isFinite).sort((a, b) => b - a).slice(0, n);
     const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
     const c100 = v => clamp(Math.round(v), 1, 99);
@@ -447,6 +450,12 @@
       rec._uid = w.UID;
       rec.pic = w.Picture ? String(w.Picture) : "";
       rec.brand = ct && brandNames.get(num(ct.Brand)) || "";
+      const ms = ct && arsenal.get(ct.Moveset);
+      if (ms && ms.length) {
+        const fin = ms.find(m => m.l === 1 && m.n) || ms.find(m => m.n);
+        if (fin) rec.finisher = fin.n;
+        rec.moves = ms.filter(m => m.n && (!fin || m.n !== fin.n)).map(m => m.n).slice(0, 8);
+      }
       rec.fed = elsewhere.get(w.UID) || (ct ? "" : "Libre");
       rec._days = ct ? num(ct.Daysleft) : NaN;
       return rec;
@@ -505,12 +514,12 @@
       let next = null;
       if (start) { const wd = (num(t.Showday) || 1) % 7; next = new Date(start); while (next.getUTCDay() !== wd) next = new Date(+next + DAY); }
       const small = yes(t.B_Show);
-      recurring.push({ name: String(t.Name).trim(), type: "TV", intervalDays: 7, nextDate: next ? toISO(next) : "", venue: small ? "Studio / petite salle" : "Grande arène", capacity: Math.round((1500 + fsz * 220) * (small ? 0.5 : 1)), ticketPrice: Math.round((20 + fsz * 0.5) * (small ? 0.7 : 1)), pic: t.Logo ? String(t.Logo) : "", brand: brandNames.get(num(t.Brand)) || "", importance: small ? "Unimportant" : "Normal" });
+      recurring.push({ name: String(t.Name).trim(), type: "TV", intervalDays: 7, nextDate: next ? toISO(next) : "", venue: small ? "Studio / petite salle" : "Grande arène", capacity: Math.round((1000 + fsz * 140) * (small ? 0.5 : 1)), ticketPrice: Math.round((20 + fsz * 0.5) * (small ? 0.7 : 1)), pic: t.Logo ? String(t.Logo) : "", brand: brandNames.get(num(t.Brand)) || "", importance: small ? "Unimportant" : "Normal" });
     });
     (T.tblCard ? T.tblCard.rows : []).filter(c => String(c.Fed) === String(cfg.fedId) && !yes(c.Dormant) && String(c.Name || "").trim()).forEach(c => {
       let d = parseD(c.NextEventDate);
       if (d && start) { while (+d - 364 * DAY >= +start) d = new Date(+d - 364 * DAY); while (+d < +start) d = new Date(+d + 364 * DAY); }
-      recurring.push({ name: String(c.Name).trim(), type: "PPV", intervalDays: 364, nextDate: d ? toISO(d) : "", venue: "Méga-arène", capacity: Math.round((1500 + fsz * 220) * 1.4), ticketPrice: Math.round(25 + fsz * 1.1 + (num(c.Importance) || 0) * 0.2), pic: c.Logo ? String(c.Logo) : "", importance: num(c.Importance) || 0 });
+      recurring.push({ name: String(c.Name).trim(), type: "PPV", intervalDays: 364, nextDate: d ? toISO(d) : "", venue: "Méga-arène", capacity: Math.round((1000 + fsz * 140) * 1.4), ticketPrice: Math.round(25 + fsz * 1.1 + (num(c.Importance) || 0) * 0.2), pic: c.Logo ? String(c.Logo) : "", importance: num(c.Importance) || 0 });
     });
 
     // --- Diffuseurs (tblBroadcaster + tblBroadcasterSlot)
@@ -708,16 +717,16 @@
       const rt = String(e.recurrenceType);
       if (rt === "Weekly") {
         let d = new Date(start); while (d.getUTCDay() !== wdi) d = new Date(+d + dayMs);
-        recurring.push({ ...base, type: "TV", intervalDays: 7, nextDate: d.toISOString().slice(0, 10), venue: imp < 1 ? "Studio" : "Grande arène", capacity: Math.round((1500 + fsz * 220) * imp), ticketPrice: Math.round((20 + fsz * 0.5) * Math.min(1, imp)) });
+        recurring.push({ ...base, type: "TV", intervalDays: 7, nextDate: d.toISOString().slice(0, 10), venue: imp < 1 ? "Studio" : "Grande arène", capacity: Math.round((1000 + fsz * 140) * imp), ticketPrice: Math.round((20 + fsz * 0.5) * Math.min(1, imp)) });
       } else if (rt === "Annual" || rt === "Monthly") {
         const m = clamp(num(e.recurrenceMonth) || 1, 1, 12), wkn = clamp(num(e.recurrenceWeek) || 1, 1, 5);
         if (rt === "Monthly") {
           let d = nthWeekday(start.getUTCFullYear(), start.getUTCMonth() + 1, wkn, wdi); if (+d < +start) d = nthWeekday(start.getUTCFullYear() + (start.getUTCMonth() === 11 ? 1 : 0), ((start.getUTCMonth() + 1) % 12) + 1, wkn, wdi);
-          recurring.push({ ...base, type: "PPV", intervalDays: 28, nextDate: d.toISOString().slice(0, 10), venue: "Arène", capacity: Math.round((1500 + fsz * 220) * 1.2), ticketPrice: Math.round(25 + fsz) });
+          recurring.push({ ...base, type: "PPV", intervalDays: 28, nextDate: d.toISOString().slice(0, 10), venue: "Arène", capacity: Math.round((1000 + fsz * 140) * 1.2), ticketPrice: Math.round(25 + fsz) });
           return;
         }
         let y = start.getUTCFullYear(); let d = nthWeekday(y, m, wkn, wdi); if (+d < +start) d = nthWeekday(y + 1, m, wkn, wdi);
-        recurring.push({ ...base, type: "PPV", intervalDays: 364, nextDate: d.toISOString().slice(0, 10), venue: "Méga-arène", capacity: Math.round((1500 + fsz * 220) * 1.4 * (imp >= 1.5 ? 1.2 : 1)), ticketPrice: Math.round(25 + fsz * 1.1 + (imp - 1) * 40) });
+        recurring.push({ ...base, type: "PPV", intervalDays: 364, nextDate: d.toISOString().slice(0, 10), venue: "Méga-arène", capacity: Math.round((1000 + fsz * 140) * 1.4 * (imp >= 1.5 ? 1.2 : 1)), ticketPrice: Math.round(25 + fsz * 1.1 + (imp - 1) * 40) });
       }
     });
 
