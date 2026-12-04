@@ -818,7 +818,7 @@ function renderBooking() {
     autoBtn.className = "secondary-btn";
     autoBtn.id = "autoBookShowBtn";
     autoBtn.textContent = "🤖 Auto-Book";
-    autoBtn.onclick = () => autoBookShow(show);
+    autoBtn.onclick = () => autoBookShow(state.shows.find(s => s.id === selectedBookingShowId));
     addSegBtn.parentElement.insertBefore(autoBtn, addSegBtn);
   }
 
@@ -876,6 +876,7 @@ function renderBooking() {
 }
 
 function autoBookShow(show) {
+  if (!show) return;
   const elig = eligibleFor(show);
   const pool = elig.filter(w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent");
   if (pool.length < 2) return alert("Il faut au moins 2 catcheurs disponibles pour Auto-Book.");
@@ -922,7 +923,10 @@ function formatSegmentTitle(seg) {
 
 let multiPick = [];
 let segWinnerHTML0 = "";
-const segAvailable = () => eligibleFor(state.shows.find(s => s.id === selectedBookingShowId)).filter(w => (w.injuryWeeks || 0) === 0).sort((x, y) => overallOf(y) - overallOf(x));
+const byName = (x, y) => String(x.ringName).localeCompare(String(y.ringName), "fr", { sensitivity: "base" });
+const titleMark = w => { const t = state.titles.filter(t => t.holderId === w.id || t.holder2Id === w.id); return t.length ? " 🏆" : ""; };
+const wLabel = w => `${w.ringName}${titleMark(w)} (OVR ${overallOf(w)})`;
+const segAvailable = () => eligibleFor(state.shows.find(s => s.id === selectedBookingShowId)).filter(w => (w.injuryWeeks || 0) === 0).sort(byName);
 function multiCfg(mt) {
   if (PWSEngine.layoutOf(mt) !== "multi") return null;
   if (mt.sizes) { const n = mt.sizes.reduce((a, b) => a + b, 0); return { teams: mt.sizes, min: n, max: n, def: n }; }
@@ -940,7 +944,7 @@ function renderMulti() {
   document.getElementById("multiTeams").textContent = cfg.teams ? (() => { let i = 0; return cfg.teams.map((n, k) => { const s = multiPick.slice(i, i + n); i += n; return `Équipe ${letters[k]} : ${s.map(wName).join(", ") || "—"}`; }).join(" · "); })() : "";
   document.getElementById("multiList").innerHTML = segAvailable().map(w => {
     const idx = multiPick.indexOf(w.id);
-    return `<button type="button" class="item-card" data-id="${w.id}" style="padding:8px 12px;text-align:left;${idx >= 0 ? "outline:2px solid var(--accent,#e8b84a)" : ""}"><div class="card-main"><strong>${idx >= 0 ? "✔ " : ""}${escapeHTML(w.ringName)}</strong><small>OVR ${overallOf(w)}${idx >= 0 && cfg.teams ? " · Équipe " + letters[(() => { let i = idx, k = 0; while (i >= cfg.teams[k]) { i -= cfg.teams[k]; k++; } return k; })()] : ""}</small></div></button>`;
+    return `<button type="button" class="item-card" data-id="${w.id}" style="padding:8px 12px;text-align:left;${idx >= 0 ? "outline:2px solid var(--accent,#e8b84a)" : ""}"><div class="card-main"><strong>${idx >= 0 ? "✔ " : ""}${escapeHTML(w.ringName)}${titleMark(w)}</strong><small>OVR ${overallOf(w)}${idx >= 0 && cfg.teams ? " · Équipe " + letters[(() => { let i = idx, k = 0; while (i >= cfg.teams[k]) { i -= cfg.teams[k]; k++; } return k; })()] : ""}</small></div></button>`;
   }).join("");
   document.querySelectorAll("#multiList button").forEach(b => b.onclick = () => {
     const id = b.dataset.id, i = multiPick.indexOf(id);
@@ -1006,7 +1010,7 @@ document.getElementById("multiClear").onclick = () => { multiPick = []; renderMu
 
 document.getElementById("addSegmentBtn").onclick = () => {
   const showObj = state.shows.find(s => s.id === selectedBookingShowId);
-  const available = eligibleFor(showObj).filter(w => (w.injuryWeeks || 0) === 0);
+  const available = eligibleFor(showObj).filter(w => (w.injuryWeeks || 0) === 0).sort(byName);
   if (available.length < 2) return alert("Il faut au moins 2 talents valides (non blessés) pour cette marque.");
 
   const form = document.getElementById("segmentForm");
@@ -1016,7 +1020,7 @@ document.getElementById("addSegmentBtn").onclick = () => {
 
   ["segW1", "segW2", "segW3", "segW4"].forEach((id, i) => {
     const sel = document.getElementById(id);
-    sel.innerHTML = available.map(w => `<option value="${w.id}">${escapeHTML(w.ringName)} (OVR ${overallOf(w)})</option>`).join("");
+    sel.innerHTML = available.map(w => `<option value="${w.id}">${escapeHTML(wLabel(w))}</option>`).join("");
     if (available[i]) sel.value = available[i].id;
   });
 
