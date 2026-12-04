@@ -413,6 +413,14 @@ function renderMgmtExtras() {
       <label class="file-label">Choisir un fichier<input type="file" id="importerFile"></label>
     </div>
 
+    <div class="panel">
+      <h3>Pack graphique (photos)</h3>
+      <p class="muted">Importe les photos des catcheurs : un fichier <strong>.zip</strong> (le dossier d'images de ton pack TEW/PWS, par exemple « IABA_04 ») ou des images. Elles sont associées par nom de fichier (« Triple H.gif » → Triple H).</p>
+      <label class="file-label">Choisir un zip / des images<input type="file" id="picFiles" multiple></label>
+      <p class="muted" id="picStatus"></p>
+      <button class="secondary-btn full" id="picClear" type="button">Supprimer les images</button>
+    </div>
+
     ${state.requests.length ? `<div class="panel"><h3>Demandes des talents</h3>${state.requests.map(r => `
       <div class="item-card" style="padding:10px 13px;margin-bottom:8px">
         <div class="card-main"><strong>${escapeHTML(requestText(r))}</strong><small>Réponse avant la sem. ${r.expiresWeek} · échéance ${r.deadlineWeek}</small></div>
@@ -453,6 +461,7 @@ function renderMgmtExtras() {
         </div>`).join("") : `<div class="empty-card">Aucun contrat à gérer.</div>`}
     </div>`;
 
+  if (typeof bindPicsUI === "function") bindPicsUI();
   const imp = document.getElementById("importerFile");
   if (imp) imp.onchange = e => { if (e.target.files[0] && typeof openImporter === "function") openImporter(e.target.files[0]); e.target.value = ""; };
   box.querySelectorAll(".rq-yes").forEach(b => (b.onclick = () => answerRequest(b.dataset.id, true)));

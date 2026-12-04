@@ -67,7 +67,7 @@ async function openImporter(file) {
     IMP.db = db; IMP.file = file;
     if (PWSImporter.isTEW(db)) {
       const feds = PWSImporter.tewFeds(db);
-      IMP.tew = { feds, cfg: { fedId: feds[0] ? feds[0].id : "", rosterSize: 24, maxTotal: 300, gender: "all", name: "TEW" } };
+      IMP.tew = { feds, cfg: { fedId: feds[0] ? feds[0].id : "", rosterSize: 24, maxTotal: 5000, gender: "all", name: "TEW" } };
       return renderTEW();
     }
     IMP.tew = null;
@@ -186,6 +186,9 @@ function renderTEW() {
       <label>Catcheurs
         <select id="tewGender"><option value="all">Hommes et femmes</option><option value="male" ${cfg.gender === "male" ? "selected" : ""}>Hommes</option><option value="female" ${cfg.gender === "female" ? "selected" : ""}>Femmes</option></select>
       </label>
+      <label>Autres catcheurs de la base
+        <select id="tewMax"><option value="5000" ${cfg.maxTotal === 5000 ? "selected" : ""}>Tout le monde (${res ? res.report.workers : ""} talents)</option><option value="1000" ${cfg.maxTotal === 1000 ? "selected" : ""}>1000 meilleurs</option><option value="300" ${cfg.maxTotal === 300 ? "selected" : ""}>300 meilleurs</option></select>
+      </label>
       <label>Taille du roster
         <select id="tewRoster">${[16, 24, 32, 40].map(n => `<option value="${n}" ${n === cfg.rosterSize ? "selected" : ""}>${n} talents</option>`).join("")}</select>
       </label>
@@ -197,6 +200,7 @@ function renderTEW() {
     </div>`;
   document.getElementById("tewFed").onchange = e => { cfg.fedId = e.target.value; renderTEW(); };
   document.getElementById("tewGender").onchange = e => { cfg.gender = e.target.value; renderTEW(); };
+  document.getElementById("tewMax").onchange = e => { cfg.maxTotal = +e.target.value; renderTEW(); };
   document.getElementById("tewRoster").onchange = e => { cfg.rosterSize = +e.target.value; renderTEW(); };
   document.getElementById("impGo").onclick = () => {
     if (!IMP.result) return;
