@@ -487,8 +487,9 @@
     const titles = (T.tblBelt ? T.tblBelt.rows : [])
       .filter(b => yes(b.Active) && String(b.Fed) === String(cfg.fedId) && String(b.Name || "").trim())
       .sort((a, b) => (num(b.Prestige) || 0) - (num(a.Prestige) || 0)).slice(0, 14).map(b => {
-        const hn = nameOfUid.get(b.Holder1) || "";
-        return { name: String(b.Name).trim(), prestige: clamp(num(b.Prestige) || 70, 10, 100), holderName: hn, pic: b.Picture ? String(b.Picture) : "", tag: num(b.Holder2) > 0 };
+        const tag = num(b.Style) === 2 || num(b.Holder2) > 0;
+        const hs = [nameOfUid.get(b.Holder1), tag ? nameOfUid.get(b.Holder2) : null].filter(Boolean);
+        return { name: String(b.Name).trim(), prestige: clamp(num(b.Prestige) || 70, 10, 100), holderName: hs[0] || "", holder2Name: hs[1] || "", pic: b.Picture ? String(b.Picture) : "", tag };
       });
 
     // --- Calendrier : weeklies (tblTV) et PPV (tblCard)

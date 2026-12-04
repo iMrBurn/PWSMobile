@@ -293,7 +293,7 @@ function renderBookingExtras(show) {
     const p = EX.previewSegment(Object.assign({ seg }, ctx));
     return `<div class="summary-line"><span>${i === card.length - 1 ? "★ " : ""}${escapeHTML(formatSegmentTitle(seg))}</span><strong class="stars">${p.starsLabel}</strong></div>`;
   }).join("");
-  const warns = EX.analyzeCard({ card, wrestlers: state.wrestlers, titles: state.titles, rivalries: state.rivalries, promises: state.promises, week: state.week });
+  const warns = EX.analyzeCard({ card, matchTypes: state.matchTypes, wrestlers: state.wrestlers, titles: state.titles, rivalries: state.rivalries, promises: state.promises, week: state.week });
   const ICON = { warn: "⚠️", tip: "💡", good: "✅" };
   box.innerHTML = `
     <h3>Analyse du booker</h3>
@@ -323,17 +323,17 @@ function releaseWrestler(id, toMarket) {
   const w = state.wrestlers.find(x => x.id === id);
   if (!w) return;
   state.titles.forEach(t => {
-    if (t.holderId === id) {
-      const reign = (t.history || []).find(r => r.holderId === id && !r.endWeek);
+    if (t.holderId === id || t.holder2Id === id) {
+      const reign = (t.history || []).find(r => !r.endWeek);
       if (reign) reign.endWeek = state.week;
-      t.holderId = "";
+      t.holderId = ""; t.holder2Id = "";
       pushNews(`🏆 ${t.name} est vacant.`);
     }
   });
   state.rivalries = state.rivalries.filter(r => r.w1 !== id && r.w2 !== id);
   state.promises = state.promises.filter(p => p.wrestlerId !== id);
   state.shows.forEach(s => {
-    if (s.status !== "Terminé") s.card = (s.card || []).filter(seg => ![seg.w1, seg.w2, seg.w3, seg.w4].includes(id));
+    if (s.status !== "Terminé") s.card = (s.card || []).filter(seg => !PWSEngine.segIds(seg, state.matchTypes).includes(id));
   });
   if (toMarket) {
     const fa = structuredClone(w);

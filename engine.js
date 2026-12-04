@@ -158,6 +158,49 @@
    * @param {number} [o.chemistry]             alchimie entre protagonistes
    * @param {Function} [o.rng]
    */
+
+  const ELIM_VERBS = ["élimine", "jette par-dessus la troisième corde", "écarte d'un coup net", "envoie à l'extérieur", "met hors-jeu"];
+  /** Récit des matchs à nombreux participants (rumble, battle royal, survivor, chambre…). */
+  function fieldBeats(sides, mt, wi, rng, duration, names) {
+    const beats = [];
+    const flat = sides.flatMap((s, si) => s.map(w => ({ w, si })));
+    const n = flat.length;
+    const winSide = wi === null || wi === undefined ? 0 : wi;
+    const winner = (sides[winSide] || sides[0])[0];
+    const staged = !!(mt.rumble || mt.id === "gauntlet" || mt.id === "elimchamber");
+    const order = flat.slice().sort(() => rng() - 0.5);
+    const label = mt.name || "Match";
+    if (mt.rumble) beats.push({ t: 0, type: "intro", text: `${label} : ${order[0].w.ringName} (n°1) et ${order[1].w.ringName} (n°2) ouvrent le match. Une nouvelle entrée toutes les 90 secondes, ${n} participants au total !` });
+    else if (mt.id === "elimchamber") beats.push({ t: 0, type: "intro", text: `${label} : ${order[0].w.ringName} et ${order[1].w.ringName} commencent dans la cage, les quatre autres attendent dans leurs pods.` });
+    else if (mt.id === "gauntlet") beats.push({ t: 0, type: "intro", text: `${label} : ${order[0].w.ringName} ouvre, et les adversaires défilent un par un.` });
+    else beats.push({ t: 0, type: "intro", text: `${n} participants dans le ring pour ${label}. La cloche retentit, c'est la mêlée !` });
+
+    const out = flat.filter(x => x.w !== winner).map(x => ({ x, k: rng() * 40 + skillOf(x.w) + (x.w.popularity ?? 40) * 0.3 })).sort((a, b) => a.k - b.k).map(o => o.x);
+    let alive = flat.slice();
+    const marks = new Set();
+    const pickIdx = [0, Math.floor(out.length * 0.25), Math.floor(out.length * 0.5), Math.floor(out.length * 0.75), out.length - 2, out.length - 1].filter(i => i >= 0 && i < out.length);
+    pickIdx.forEach(i => marks.add(i));
+    const moments = mt.rumble ? Math.min(3, Math.max(1, Math.floor(n / 8))) : 0;
+    out.forEach((v, i) => {
+      const killers = alive.filter(a => a !== v);
+      const lastIsWinner = i === out.length - 1;
+      const killer = lastIsWinner ? flat.find(f => f.w === winner) : (rng() < 0.3 ? flat.find(f => f.w === winner && alive.includes(f)) : null) || killers[Math.floor(rng() * killers.length)];
+      alive = alive.filter(a => a !== v);
+      if (marks.has(i)) {
+        const t = Math.max(1, Math.round(duration * (i + 1) / (out.length + 1)));
+        beats.push({ t, type: "elim", text: `${killer.w.ringName} ${pick(ELIM_VERBS, rng)} ${v.w.ringName}. Il reste ${alive.length} participant${alive.length > 1 ? "s" : ""}.` });
+      }
+    });
+    if (mt.rumble && moments) {
+      const stars = flat.slice().sort((a, b) => (b.w.popularity ?? 40) - (a.w.popularity ?? 40)).slice(0, moments);
+      stars.forEach((s, i) => beats.splice(2 + i, 0, { t: Math.round(duration * (0.3 + i * 0.15)), type: "entry", text: `n°${Math.max(3, Math.round(n * (0.3 + i * 0.15)))} : ${s.w.ringName} fait son entrée, le public explose !` }));
+      const iron = pick(flat, rng).w;
+      beats.splice(Math.min(beats.length, 5), 0, { t: Math.round(duration * 0.5), type: "iron", text: `${iron.ringName} bat des records d'endurance dans le ring.` });
+    }
+    const intro = beats.shift();
+    return [intro].concat(beats.sort((a, b) => a.t - b.t));
+  }
+
   function simulateMatch(o) {
     const rng = o.rng || Math.random;
     const sides = o.sides;
@@ -165,7 +208,10 @@
     const duration = o.duration || 10;
     const mt = o.matchType || { prestigeBonus: 0, injuryRisk: 5, name: "Match" };
 
-    const skill = avg(all.map(skillOf));
+    const big = all.length >= 5;
+    const gasDur = big ? Math.min(duration, 14) : duration;
+    const allSk = all.map(skillOf).sort((a, b) => b - a);
+    const skill = big ? avg(allSk.slice(0, Math.max(4, Math.ceil(allSk.length / 4)))) : avg(allSk);
     const synergy = styleSynergy(all);
     const align = alignmentBonus(all);
     const chem = o.chemistry || 0;
@@ -176,9 +222,9 @@
     let gasPenalty = 0;
     all.forEach(w => {
       const limit = 8 + (w.stamina ?? 60) * 0.25 - (w.fatigue || 0) * 0.1;
-      if (duration > limit) {
+      if (gasDur > limit) {
         gassed.push(w.id);
-        gasPenalty += Math.min(12, (duration - limit) * 1.5);
+        gasPenalty += Math.min(12, (gasDur - limit) * 1.5);
       }
     });
     gasPenalty = all.length ? gasPenalty / all.length : 0;
@@ -218,37 +264,42 @@
     const strength = sides.map(s => avg(s.map(skillOf)));
     const names = s => s.map(w => w.ringName).join(" & ");
 
-    beats.push({ t: 0, type: "intro", text: `${names(sides[0])} et ${sides.slice(1).map(names).join(" / ")} se font face. ${mt.name && mt.name !== "Match" && !/1v1/.test(mt.name) ? mt.name + ". " : ""}La cloche retentit.` });
+    if (big) {
+      fieldBeats(sides, mt, o.winnerSide, rng, duration, names).forEach(b => beats.push(b));
+    } else {
+      beats.push({ t: 0, type: "intro", text: `${names(sides[0])} et ${sides.slice(1).map(names).join(" / ")} se font face. ${mt.name && mt.name !== "Match" && !/1v1/.test(mt.name) ? mt.name + ". " : ""}La cloche retentit.` });
 
-    for (let i = 1; i <= nBeats; i++) {
-      const t = Math.round((duration * i) / (nBeats + 1));
-      const attackerSide = rng() < 0.5 + (strength[0] - avg(strength.slice(1))) / 200 + control * 0.15 ? 0 : 1 + Math.floor(rng() * (sides.length - 1));
-      const atk = pick(sides[attackerSide], rng);
-      const roll = rng();
-      let text;
-      if (gassed.includes(atk.id) && i > nBeats / 2 && roll < 0.35) {
-        text = `${atk.ringName} ${pick(GASSED_TEXT, rng)}.`;
-        control = clamp(control - (attackerSide === 0 ? 1 : -1) * 0.5, -1, 1);
-        beats.push({ t, type: "gassed", text });
-        continue;
+      for (let i = 1; i <= nBeats; i++) {
+        const t = Math.round((duration * i) / (nBeats + 1));
+        const attackerSide = rng() < 0.5 + (strength[0] - avg(strength.slice(1))) / 200 + control * 0.15 ? 0 : 1 + Math.floor(rng() * (sides.length - 1));
+        const atk = pick(sides[attackerSide], rng);
+        const roll = rng();
+        let text;
+        if (gassed.includes(atk.id) && i > nBeats / 2 && roll < 0.35) {
+          text = `${atk.ringName} ${pick(GASSED_TEXT, rng)}.`;
+          control = clamp(control - (attackerSide === 0 ? 1 : -1) * 0.5, -1, 1);
+          beats.push({ t, type: "gassed", text });
+          continue;
+        }
+        if (atk.alignment === "Heel" && roll < 0.3) {
+          text = `${atk.ringName} ${pick(HEEL_TRICKS, rng)}.`;
+          beats.push({ t, type: "heel", text });
+          control = clamp(control + (attackerSide === 0 ? 0.4 : -0.4), -1, 1);
+        } else if (atk.alignment === "Face" && i > nBeats / 2 && roll < 0.4) {
+          text = `${atk.ringName} ${pick(FACE_COMEBACKS, rng)}.`;
+          beats.push({ t, type: "comeback", text });
+          control = clamp(control + (attackerSide === 0 ? 0.5 : -0.5), -1, 1);
+        } else {
+          text = `${atk.ringName} ${pick(MOVES[styleKey(atk.style)], rng)}.`;
+          beats.push({ t, type: "move", text });
+          control = clamp(control + (attackerSide === 0 ? 0.3 : -0.3), -1, 1);
+        }
+        // tombés avortés : plus de near-falls pour les matchs bien notés
+        if (rating >= 65 && i >= nBeats - 2 && rng() < 0.45) {
+          beats.push({ t, type: "nearfall", text: pick(NEAR_FALL_TEXT, rng) });
+        }
       }
-      if (atk.alignment === "Heel" && roll < 0.3) {
-        text = `${atk.ringName} ${pick(HEEL_TRICKS, rng)}.`;
-        beats.push({ t, type: "heel", text });
-        control = clamp(control + (attackerSide === 0 ? 0.4 : -0.4), -1, 1);
-      } else if (atk.alignment === "Face" && i > nBeats / 2 && roll < 0.4) {
-        text = `${atk.ringName} ${pick(FACE_COMEBACKS, rng)}.`;
-        beats.push({ t, type: "comeback", text });
-        control = clamp(control + (attackerSide === 0 ? 0.5 : -0.5), -1, 1);
-      } else {
-        text = `${atk.ringName} ${pick(MOVES[styleKey(atk.style)], rng)}.`;
-        beats.push({ t, type: "move", text });
-        control = clamp(control + (attackerSide === 0 ? 0.3 : -0.3), -1, 1);
-      }
-      // tombés avortés : plus de near-falls pour les matchs bien notés
-      if (rating >= 65 && i >= nBeats - 2 && rng() < 0.45) {
-        beats.push({ t, type: "nearfall", text: pick(NEAR_FALL_TEXT, rng) });
-      }
+
     }
 
     if (botch) {
@@ -279,6 +330,8 @@
         finishText = `Disqualification ! ${names(sides[o.winnerSide === 0 ? 1 : 0])} perd par DQ — ${winnerNames} l'emporte.`;
       } else if (o.finish === "distraction") {
         finishText = `Une distraction en dehors du ring… ${lead.ringName} en profite et l'emporte.`;
+      } else if (big) {
+        finishText = `${lead.ringName} reste seul debout et remporte ${mt.name || "le match"} !`;
       } else {
         finishText = `${lead.ringName} place son finisher, ${lead.finisher || "sa prise de finition"}, et marque le tombé. ${winnerNames} l'emporte !`;
       }
@@ -302,6 +355,33 @@
       injuries, gassed, botch, magic,
       breakdown: { skill: Math.round(skill), synergy, align, chem, extBonus, gasPenalty: Math.round(gasPenalty), botchPenalty, magicBonus }
     };
+  }
+
+
+  // ------------------------------------------------------------ STRUCTURE DES SEGMENTS
+  const layoutOf = mt => (mt && mt.layout) || (mt && mt.id === "triple" ? "triple" : mt && mt.id === "tag" ? "tag" : "1v1");
+  /** Camps d'un match (tableaux d'ids). Gère 1v1, triple, tag et les matchs à pids (équipes ou chacun pour soi). */
+  function segSides(seg, mt) {
+    if (Array.isArray(seg.pids) && seg.pids.length) {
+      if (mt && mt.sizes) { let i = 0; return mt.sizes.map(n => { const s = seg.pids.slice(i, i + n); i += n; return s; }); }
+      return seg.pids.map(id => [id]);
+    }
+    const l = layoutOf(mt);
+    if (l === "triple") return [[seg.w1], [seg.w2], [seg.w3]];
+    if (l === "tag") return [[seg.w1, seg.w3], [seg.w2, seg.w4]];
+    return [[seg.w1], [seg.w2]];
+  }
+  function segIds(seg, mts) {
+    if (seg.kind === "promo" || seg.kind === "angle") return [seg.w1, seg.w2].filter(Boolean);
+    const mt = (mts || []).find(m => m.id === seg.matchType);
+    return segSides(seg, mt).flat().filter(Boolean);
+  }
+  /** Indice du camp vainqueur (null = pas de vainqueur). */
+  function winnerIndex(seg, n) {
+    let i = null;
+    if (seg.winnerIdx !== undefined && seg.winnerIdx !== null && seg.winnerIdx !== "") i = +seg.winnerIdx;
+    else if (seg.winnerSide === "A") i = 0; else if (seg.winnerSide === "B") i = 1; else if (seg.winnerSide === "C") i = 2;
+    return i !== null && i >= 0 && i < n ? i : null;
   }
 
   // ------------------------------------------------------------ PROMO
@@ -407,6 +487,7 @@
 
     // 2. Défis de titre
     ctx.titles.forEach(t => {
+      if (t.tag) return;
       const holder = byId[t.holderId];
       if (!holder) return;
       const c = W.filter(w => w.id !== t.holderId).sort((a, b) => (b.momentum ?? 50) + ovr(b) - ((a.momentum ?? 50) + ovr(a)))[0];
@@ -510,7 +591,7 @@
 
     // Défenses de titre
     (ctx.titles || []).forEach(t => {
-      if (segs.length >= max || segs.some(s => s.titleId === t.id)) return;
+      if (t.tag || segs.length >= max || segs.some(s => s.titleId === t.id)) return;
       const champ = free(t.holderId);
       if (!champ) return;
       const chal = pool.filter(w => !used.has(w.id) && w.id !== champ.id).sort((a, b) => strength(b) - strength(a))[0];
@@ -556,9 +637,7 @@
   function previewSegment(ctx) {
     const seg = ctx.seg;
     const get = id => ctx.wrestlers.find(w => w.id === id);
-    const ids = seg.kind === "promo" || seg.kind === "angle" ? [seg.w1, seg.w2] :
-      seg.matchType === "triple" ? [seg.w1, seg.w2, seg.w3] :
-      seg.matchType === "tag" ? [seg.w1, seg.w2, seg.w3, seg.w4] : [seg.w1, seg.w2];
+    const ids = segIds(seg, ctx.matchTypes);
     const ws = ids.map(get).filter(Boolean);
     if (!ws.length) return { rating: 0, stars: 0, starsLabel: "☆" };
     const riv = (ctx.rivalries || []).find(r => r.id === seg.rivalryId);
@@ -585,7 +664,7 @@
     const out = [];
     if (!card.length) return out;
     const get = id => ctx.wrestlers.find(w => w.id === id);
-    const idsOf = s => [s.w1, s.w2, s.matchType === "triple" ? s.w3 : null, s.matchType === "tag" ? s.w3 : null, s.matchType === "tag" ? s.w4 : null].filter(Boolean);
+    const idsOf = s => segIds(s, ctx.matchTypes);
 
     const me = card[card.length - 1];
     if (me.kind === "match" && !me.titleId && !me.rivalryId) out.push({ level: "warn", text: "Le main event n'a ni titre ni rivalité : peu d'enjeu pour le public." });
@@ -704,7 +783,7 @@
     return out;
   }
 
-  const api = { mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
+  const api = { layoutOf, segSides, segIds, winnerIndex, mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PWSEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

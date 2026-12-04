@@ -82,3 +82,27 @@ console.log("OK", r.starsLabel, r.rating, "\n" + r.beats.map(b => b.t + "' " + b
   assert(got > 5 && got < 60, "offres rivales occasionnelles");
   console.log("OK booking/storylines/gestion");
 }
+
+// --- matchs à nombreux participants et titres par équipes
+{
+  const E = require("../engine.js");
+  const DB = require("fs").readFileSync(require("path").join(__dirname, "..", "database.js"), "utf8");
+  const types = new Function(DB + "; return DEFAULT_DATABASE.matchTypes;")();
+  const rr = types.find(m => m.id === "royal_rumble");
+  assert(rr && rr.free.max === 30 && rr.rumble, "Royal Rumble 30 défini");
+  assert(types.length >= 35, "beaucoup de types de matchs");
+  const ws = Array.from({ length: 30 }, (_, i) => ({ id: "w" + i, ringName: "W" + i, style: "Polyvalent", inRing: 60 + i, psychology: 60, charisma: 60, mic: 60, stamina: 70, popularity: 40, alignment: i % 2 ? "Face" : "Heel" }));
+  const seg = { kind: "match", matchType: "royal_rumble", pids: ws.map(w => w.id), winnerIdx: 4 };
+  const sides = E.segSides(seg, rr);
+  assert.strictEqual(sides.length, 30);
+  assert.strictEqual(E.segIds(seg, types).length, 30);
+  assert.strictEqual(E.winnerIndex(seg, 30), 4);
+  const r = E.simulateMatch({ sides: sides.map(s => s.map(id => ws.find(w => w.id === id))), winnerSide: 4, duration: 60, matchType: rr });
+  assert(r.rating >= 15 && r.rating <= 100 && /W4 reste seul debout/.test(r.finishText), "finish du rumble");
+  const surv = types.find(m => m.id === "survivor");
+  const ss = E.segSides({ kind: "match", pids: ws.slice(0, 10).map(w => w.id) }, surv);
+  assert.deepStrictEqual(ss.map(s => s.length), [5, 5], "Survivor Series 5v5");
+  const tagT = types.find(m => m.id === "tag_tables");
+  assert.deepStrictEqual(E.segSides({ kind: "match", w1: "a", w2: "b", w3: "c", w4: "d" }, tagT), [["a", "c"], ["b", "d"]], "tag variants = 2v2");
+  console.log("OK matchs multi-participants");
+}
