@@ -70,7 +70,13 @@ async function openImporter(file) {
       IMP.tew = { feds, cfg: { fedId: feds[0] ? feds[0].id : "", rosterSize: 24, maxTotal: 5000, gender: "all", name: "TEW" } };
       return renderTEW();
     }
-    IMP.tew = null;
+    if (PWSImporter.isPWS(db)) {
+      const promos = PWSImporter.pwsPromotions(db);
+      IMP.pws = { promos, cfg: { promoId: promos[0] ? promos[0].id : "", rosterSize: 200, maxTotal: 5000, gender: "all" } };
+      IMP.tew = null;
+      return renderPWS();
+    }
+    IMP.tew = null; IMP.pws = null;
     const g = PWSImporter.guessTables(db);
     IMP.cfg = {
       name: file.name.replace(/\.[^.]+$/, ""),
@@ -166,6 +172,51 @@ function renderImporter() {
 }
 
 // Mode simplifié pour une base TEW IX : 1 choix (ta fédération) puis Importer.
+function renderPWS() {
+  const { db } = IMP, { promos, cfg } = IMP.pws;
+  const body = document.getElementById("impBody");
+  let res = null, err = "";
+  try { res = PWSImporter.buildPWS(db, cfg); } catch (e) { err = e.message; }
+  IMP.result = res;
+  document.getElementById("impGo").disabled = !res;
+  document.getElementById("impSchema").style.display = "none";
+  const gw = db.tables.gameworld && db.tables.gameworld.rows[0];
+  const rows = res ? res.db.starterRoster.slice(0, 8) : [];
+  body.innerHTML = `
+    <div class="rp-card">
+      <h3>✅ Base Pro Wrestling Sim reconnue</h3>
+      <p class="muted">${escapeHTML(String((gw && gw.worldName) || "Monde PWS"))}${res && res.report.startDate ? " · départ " + res.report.startDate : ""}</p>
+      <label>Ta fédération
+        <select id="pwsPromo">${promos.map(p => `<option value="${p.id}" ${String(p.id) === String(cfg.promoId) ? "selected" : ""}>${escapeHTML(p.name)} (${p.count} talents)</option>`).join("")}</select>
+      </label>
+      <label>Catcheurs
+        <select id="pwsGender"><option value="all">Hommes et femmes</option><option value="male" ${cfg.gender === "male" ? "selected" : ""}>Hommes</option><option value="female" ${cfg.gender === "female" ? "selected" : ""}>Femmes</option></select>
+      </label>
+      <label>Autres catcheurs du monde
+        <select id="pwsMax"><option value="5000" ${cfg.maxTotal === 5000 ? "selected" : ""}>Tout le monde (${res ? res.report.workers : ""} talents)</option><option value="1000" ${cfg.maxTotal === 1000 ? "selected" : ""}>1000 meilleurs</option><option value="300" ${cfg.maxTotal === 300 ? "selected" : ""}>300 meilleurs</option></select>
+      </label>
+      <label>Taille du roster
+        <select id="pwsRoster">${[24, 40, 60, 100, 200].map(n => `<option value="${n}" ${n === cfg.rosterSize ? "selected" : ""}>${n} talents max</option>`).join("")}</select>
+      </label>
+    </div>
+    <div class="rp-card" style="margin-top:12px"><h3>Aperçu</h3>
+      ${err ? `<p class="insight insight-warn">⚠️ ${escapeHTML(err)}</p>` : ""}
+      ${res ? `<table class="imp-table"><tr><th>Nom</th><th>Marque</th><th>Âge</th><th>IR</th><th>Pop</th></tr>${rows.map(w => `<tr><td>${escapeHTML(w.ringName)}</td><td>${escapeHTML(w.brand || "—")}</td><td>${w.age}</td><td>${w.inRing}</td><td>${w.popularity}</td></tr>`).join("")}</table>
+      <p class="muted">${res.report.roster} dans ton roster · ${res.report.freeAgents} agents libres · ${res.report.brands} marques · ${res.report.titles} titres · ${res.report.shows} shows (weeklies + PPV) · ${res.report.broadcasters} diffuseurs · ${res.report.teams} équipes/clans · ${res.report.relations} relations.</p>` : ""}
+    </div>`;
+  document.getElementById("pwsPromo").onchange = e => { cfg.promoId = +e.target.value; renderPWS(); };
+  document.getElementById("pwsGender").onchange = e => { cfg.gender = e.target.value; renderPWS(); };
+  document.getElementById("pwsMax").onchange = e => { cfg.maxTotal = +e.target.value; renderPWS(); };
+  document.getElementById("pwsRoster").onchange = e => { cfg.rosterSize = +e.target.value; renderPWS(); };
+  document.getElementById("impGo").onclick = () => {
+    if (!IMP.result) return;
+    const p = promos.find(x => String(x.id) === String(cfg.promoId));
+    if (!confirm(`Charger la base PWS avec ${p ? p.name : "cette fédération"} ? Cela remplacera le monde actuel (exporte ta sauvegarde avant si besoin).`)) return;
+    document.getElementById("importDialog").close();
+    applyImportedDatabase(IMP.result.db, `PWS — ${p ? p.name : ""}`);
+  };
+}
+
 function renderTEW() {
   const { db } = IMP, { feds, cfg } = IMP.tew;
   const body = document.getElementById("impBody");

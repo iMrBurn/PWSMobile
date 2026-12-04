@@ -118,5 +118,59 @@ require("../engine.js");
   assert.strictEqual(rT.db.starterTitles[0].holderName, "Shawn Hart");
   const men = I.buildTEW(dT, { fedId: 1, rosterSize: 4, gender: "male" });
   assert(![...men.db.starterRoster, ...men.db.freeAgents].some(w => w.ringName === "Lady Fly"));
-  console.log("OK importer");
+  
+// --- PWS natif (SQLite)
+(async () => {
+  const initSqlJs = require("sql.js");
+  const SQL = await initSqlJs();
+  const db = new SQL.Database();
+  db.run(`CREATE TABLE gameworld (worldName, startDate, currentDate);
+    INSERT INTO gameworld VALUES ('Test World','2011-01-01','2011-01-01');
+    CREATE TABLE promotions (promotionID, fullName, shortName, prestige, money, status, logo, style);
+    INSERT INTO promotions VALUES (1,'Big Fed','BF',80,5000000,'Active','bf.png','x'),(2,'Small Fed','SF',20,50000,'Active','sf.png','y');
+    CREATE TABLE brands (brandID, brandName, promotionID, brandLogo, importance);
+    INSERT INTO brands VALUES (11,'RAW',1,'raw.png','A-Brand'),(12,'SD',1,'sd.png','A-Brand');
+    CREATE TABLE workers (workerID, name, picture, status, birthDate, style, wrestlingSkill, entertainment, sexAppeal, starPower, stamina, psychology, safety, northAmericaPop, southAmericaPop, asiaPop, oceaniaPop, africaPop, europePop, gender, type, agent, selfish);
+    INSERT INTO workers VALUES (1,'Alpha One','a%201.png','Active','1980-05-05','Brawler',80,70,60,75,70,72,60,70,40,10,10,0,30,'Male','Wrestler',10,1),
+      (2,'Beta Two','b.png','Active','1990-05-05','High Flyer',70,60,60,50,80,60,60,40,10,10,10,0,10,'Male','Wrestler',10,0),
+      (3,'Gamma Three','g.png','Active','1985-05-05','Technical',75,50,50,40,60,70,60,30,10,10,10,0,10,'Female','Wrestler',10,0),
+      (4,'Free Agent','f.png','Active','1992-05-05','Traditional',65,50,50,30,60,60,60,20,10,10,10,0,10,'Male','Wrestler',10,0),
+      (5,'Old Agent','o.png','Active','1950-05-05','Traditional',40,40,40,30,40,60,60,5,5,5,5,0,5,'Male','Staff',85,0);
+    CREATE TABLE contracts (contractID, workerID, contractName, promotionID, gimmick, contractType, role, expiryDate, push, wagePerMonth, wagePerAppearance, brand, expired);
+    INSERT INTO contracts VALUES (1,1,'Alpha One',1,'','Written','Face','2013-01-01','Main Event',43300,0,11,0),
+      (2,2,'Beta Two',1,'','PPA','Heel','2012-01-01','Midcard',0,1500,12,0),
+      (3,3,'Gamma Three',2,'','Written','Face','2012-06-01','Midcard',2000,0,'',0),
+      (4,5,'Old Agent',1,'','Written','Face','2012-06-01','Staff',5000,0,'',0);
+    CREATE TABLE titles (titleID, promotionID, name, prestige, type, currentChampion, currentChampion2, titleImage, inactive, brand);
+    INSERT INTO titles VALUES (1,1,'Big Title',80,'Singles',1,'','bt.png',0,11),(2,1,'Big Tag',40,'Tag',1,2,'tg.png',0,'');
+    CREATE TABLE events (eventID, eventName, promotionID, recurrenceType, recurrenceMonth, recurrenceWeek, importance, brand, eventLength, monday, tuesday, wednesday, thursday, friday, saturday, sunday, inactive, logo);
+    INSERT INTO events VALUES (1,'Weekly One',1,'Weekly',1,1,'Normal',11,120,1,0,0,0,0,0,0,0,'w.png'),(2,'Big PPV',1,'Annual',4,1,'Huge','',300,0,0,0,0,0,0,1,0,'p.png');
+    CREATE TABLE networks (networkID, name, type, size, logo); INSERT INTO networks VALUES (9,'Net9','TV Network',3,'n.png');
+    CREATE TABLE networkDeals (dealID, promotionID, networkID, eventID, incomePerShow, status); INSERT INTO networkDeals VALUES (1,1,9,1,100000,1);
+    CREATE TABLE tagteams (tagID, worker1, worker2, tagExperience, defaultName); INSERT INTO tagteams VALUES (1,1,2,80,'The Duo');
+    CREATE TABLE relationships (relationshipID, worker1, worker2, relationship, isMarried, isRelative, isMentor, isInRelationship); INSERT INTO relationships VALUES (1,1,2,-80,0,0,0,0);`);
+  const bytes = db.export();
+  const rdb = await I.readDatabase({ name: "t.db", buffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }, { initSqlJs });
+  assert(I.isPWS(rdb), "PWS reconnu");
+  const promos = I.pwsPromotions(rdb);
+  assert.strictEqual(promos[0].abbr, "BF");
+  const r = I.buildPWS(rdb, { promoId: 1, rosterSize: 10, maxTotal: 100, gender: "all" });
+  assert.strictEqual(r.db.promotion.name, "Big Fed");
+  assert.deepStrictEqual(r.db.promotion.brands.map(b => b.name), ["RAW", "SD"]);
+  const alpha = r.db.starterRoster.find(w => w.ringName === "Alpha One");
+  assert.strictEqual(alpha.brand, "RAW"); assert.strictEqual(alpha.pic, "a 1.png"); assert(alpha.traits.includes("Égoïste"));
+  assert.strictEqual(r.db.starterRoster.find(w => w.ringName === "Beta Two").contract.type, "ppa");
+  assert(r.db.starterRoster.some(w => w.role === "Road Agent" && w.ringName === "Old Agent"), "road agent depuis le staff");
+  assert.strictEqual(r.db.freeAgents.find(w => w.ringName === "Gamma Three").fed, "SF", "talent d'une autre fédération");
+  const tag = r.db.starterTitles.find(t => t.tag);
+  assert.strictEqual(tag.holderName, "Alpha One"); assert.strictEqual(tag.holder2Name, "Beta Two");
+  assert(r.db.recurringShows.some(s => s.type === "TV" && s.brand === "RAW" && s.nextDate === "2011-01-03"), "weekly du lundi");
+  assert(r.db.recurringShows.some(s => s.type === "PPV" && s.nextDate === "2011-04-03"), "PPV 1er dimanche d'avril");
+  assert(r.db.broadcasters.some(b => b.id === "pws_n9") && r.db.promotion.broadcasterId === "pws_n9");
+  assert(r.db.starterTeams.some(t => t.name === "The Duo"));
+  assert(r.db.starterRivalries.length === 1 && r.db.relations.length === 1);
+  console.log("OK importer PWS natif");
+})().catch(e => { console.error(e); process.exit(1); });
+
+console.log("OK importer");
 })().catch(e => { console.error(e); process.exit(1); });

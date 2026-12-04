@@ -228,6 +228,8 @@ function syncRecurringShows() {
             ticketPrice: rule.ticketPrice || 35,
             image: "",
             pic: rule.pic || "",
+            brand: rule.brand || "",
+            importance: rule.importance || "",
             status: "Programmé",
             card: [],
             result: null
@@ -333,6 +335,9 @@ function advanceSimulationDays(daysCount) {
       if (exclusiveWages > 0) {
         addFinanceEntry(`Salaires exclusifs (Sem. ${state.week})`, -exclusiveWages);
       }
+      // frais généraux : voyages, staff, locaux — proportionnels à la taille de la compagnie
+      const overhead = Math.round(exclusiveWages * 2.2 + Math.pow(state.promotion.reputation / 100, 3) * 400000000);
+      if (overhead > 0) addFinanceEntry(`Frais généraux (Sem. ${state.week})`, -overhead);
 
       state.rivalries.forEach(r => PWSEngine.rivalryWeeklyDecay(r, state.week));
       if (typeof extrasWeeklyTick === "function") extrasWeeklyTick();
@@ -444,7 +449,18 @@ function renderAlerts() {
 }
 
 // ROSTER
+function syncBrandFilter() {
+  const sel = document.getElementById("rosterFilter");
+  if (!sel) return;
+  const want = brandList().map(b => b.name);
+  const have = [...sel.options].filter(o => o.value.startsWith("brand:")).map(o => o.value.slice(6));
+  if (want.join("|") === have.join("|")) return;
+  [...sel.options].filter(o => o.value.startsWith("brand:")).forEach(o => o.remove());
+  want.forEach(n => { const o = document.createElement("option"); o.value = "brand:" + n; o.textContent = "Marque : " + n; sel.appendChild(o); });
+}
+
 function renderRoster() {
+  syncBrandFilter();
   const q = (document.getElementById("rosterSearch").value || "").toLowerCase();
   const filter = document.getElementById("rosterFilter").value;
   const list = document.getElementById("rosterList");
@@ -465,6 +481,7 @@ function renderRoster() {
     if (filter === "champ") return Boolean(heldTitlesMap[w.id]?.length);
     if (filter === "injured") return (w.injuryWeeks || 0) > 0;
     if (filter === "expiring") return (w.contract?.weeksLeft ?? 99) <= 4;
+    if (filter.startsWith("brand:")) return (w.brand || "") === filter.slice(6);
     return true;
   });
 
@@ -483,7 +500,7 @@ function renderRoster() {
       ${avatarHTML(w.image, w.ringName, w)}
       <div class="card-main">
         <strong>${escapeHTML(w.ringName)} ${w.role !== "Wrestler" ? `<span class="badge">${escapeHTML(w.role)}</span>` : ""}</strong>
-        <small>${escapeHTML(w.style)} · Pop ${w.popularity} · Mom. ${w.momentum ?? 50} · Moral ${w.morale}%</small>
+        <small>${escapeHTML(w.style)}${w.brand ? " · " + escapeHTML(w.brand) : ""} · Pop ${w.popularity} · Mom. ${w.momentum ?? 50} · Moral ${w.morale}%${w.push ? " · " + escapeHTML(w.push) : ""}</small>
         <div class="badge-row">
           <span class="badge ${alignClass}">${escapeHTML(w.alignment)}</span>
           <span class="badge">${w.contract?.type === "exclusive" ? "Exclusif" : "PPA"} · ${euro(w.contract?.pay || 0)} (${w.contract?.weeksLeft ?? 0}s)</span>
@@ -526,6 +543,8 @@ function openWrestlerDetail(id) {
       <div class="stat"><span>POPULARITÉ</span><strong>${w.popularity}</strong></div>
       <div class="stat"><span>ÉTAT</span><strong>${w.morale}%</strong><small>Fatigue ${w.fatigue || 0}%${w.injuryWeeks ? ` · Blessé ${w.injuryWeeks}s` : ""}</small></div>
     </div>
+    ${w.finisher || (w.moves && w.moves.length) ? `<div class="segment-res"><strong>Prises</strong><p class="muted">${w.finisher ? "Finisher : <strong>" + escapeHTML(w.finisher) + "</strong>" : ""}${w.moves && w.moves.length ? "<br>Signatures : " + w.moves.map(escapeHTML).join(", ") : ""}</p></div>` : ""}
+    ${typeof lifeDetailHTML === "function" ? lifeDetailHTML(w) : ""}
     <div class="panel">
       <h3>Booking & Gimmick (PWS)</h3>
       <div class="two-col">
@@ -579,6 +598,8 @@ function openWrestlerForm(w = null) {
   document.getElementById("wrestlerPreview").src = w?.image || "";
   form.elements.ringName.value = w?.ringName || "";
   form.elements.role.value = w?.role || "Wrestler";
+  form.elements.brand.innerHTML = `<option value="">Aucune / toutes</option>` + brandList().map(b => `<option value="${escapeHTML(b.name)}">${escapeHTML(b.name)}</option>`).join("");
+  form.elements.brand.value = w?.brand || "";
   form.elements.gimmick.value = w?.gimmick || "";
   form.elements.finisher.value = w?.finisher || "";
   form.elements.age.value = w?.age || 27;
@@ -614,7 +635,7 @@ document.getElementById("wrestlerForm").addEventListener("submit", e => {
   const ringName = (f.get("ringName") || "").trim();
   if (!ringName) return;
   const payload = {
-    ringName, role: f.get("role"), image: (f.get("imageUrl") || "").trim(),
+    ringName, role: f.get("role"), brand: f.get("brand") || "", image: (f.get("imageUrl") || "").trim(),
     gimmick: (f.get("gimmick") || "").trim(), finisher: (f.get("finisher") || "").trim() || "Finisher",
     age: +f.get("age"), alignment: f.get("alignment"), style: f.get("style"),
     popularity: +f.get("popularity"), inRing: +f.get("inRing"), psychology: +f.get("psychology"),
@@ -821,9 +842,15 @@ function renderBooking() {
           <strong>${escapeHTML(formatSegmentTitle(seg))}</strong>
           <small>${seg.duration} min · ${escapeHTML(seg.finish)} ${ra ? `· Agent : ${escapeHTML(ra.ringName)}` : ""} ${titleObj ? `· 🏆 ${escapeHTML(titleObj.name)}` : ""}</small>
         </div>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <button class="icon-btn up-seg" ${idx === 0 ? "disabled" : ""} aria-label="Monter">▲</button>
+          <button class="icon-btn dn-seg" ${idx === card.length - 1 ? "disabled" : ""} aria-label="Descendre">▼</button>
+        </div>
         <button class="icon-btn del-seg">×</button>
       `;
       el.querySelector(".del-seg").onclick = () => { show.card.splice(idx, 1); save(); renderBooking(); };
+      el.querySelector(".up-seg").onclick = () => { if (idx > 0) { [show.card[idx - 1], show.card[idx]] = [show.card[idx], show.card[idx - 1]]; save(); renderBooking(); } };
+      el.querySelector(".dn-seg").onclick = () => { if (idx < show.card.length - 1) { [show.card[idx + 1], show.card[idx]] = [show.card[idx], show.card[idx + 1]]; save(); renderBooking(); } };
       list.appendChild(el);
     });
   }
@@ -832,7 +859,8 @@ function renderBooking() {
   const tv = getActiveBroadcaster();
   const fillRate = Math.min(1, Math.max(0.25, (state.promotion.reputation * 0.6 + avgPop * 0.5) / 100));
   const estAttendance = Math.round(show.capacity * fillRate);
-  const estRev = estAttendance * show.ticketPrice * 100 + (show.type === "PPV" && tv ? Math.round(estAttendance * 1500 * tv.reach) : 0);
+  const estEco = PWSEngine.showEconomy({ type: show.type, reputation: state.promotion.reputation, rating: 65, capacity: show.capacity, ticketPrice: show.ticketPrice, participants: state.wrestlers.slice().sort((p, q) => q.popularity - p.popularity).slice(0, 6), broadcaster: tv, importance: ({ Unimportant: 0.5, Normal: 1, High: 1.2, Huge: 1.5 })[show.importance] || 1 });
+  const estRev = estEco.revenue;
 
   const usedIds = new Set(card.flatMap(c => PWSEngine.segIds(c, state.matchTypes)));
   let ppaWages = 0;
@@ -842,17 +870,18 @@ function renderBooking() {
   });
   const prodCost = PROD_COSTS[state.promotion.prodLevel || 1] * (show.type === "PPV" ? 2 : 1);
 
-  document.getElementById("estRevenue").textContent = `${euro(estRev)} (~${estAttendance} spect.)`;
+  document.getElementById("estRevenue").textContent = `${euro(estRev)} (~${estEco.attendance} spect.)`;
   document.getElementById("estCost").textContent = euro(prodCost + ppaWages);
   if (typeof renderBookingExtras === "function") renderBookingExtras(show);
 }
 
 function autoBookShow(show) {
-  const pool = state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent");
+  const elig = eligibleFor(show);
+  const pool = elig.filter(w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent");
   if (pool.length < 2) return alert("Il faut au moins 2 catcheurs disponibles pour Auto-Book.");
   if ((show.card || []).length && !confirm("Remplacer la carte actuelle par une carte générée ?")) return;
   const segs = PWSEngine.autoBookCard({
-    wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, teams: state.teams,
+    arcs: state.arcs || [], wrestlers: elig, rivalries: state.rivalries, titles: state.titles.filter(t => !showBrand(show) || !t.brand || t.brand === showBrand(show)), teams: state.teams,
     matchTypes: state.matchTypes, maxSegments: show.type === "PPV" ? 6 : 4
   });
   if (!segs.length) return alert("Impossible de générer une carte avec le roster actuel.");
@@ -863,6 +892,15 @@ function autoBookShow(show) {
 
 document.getElementById("bookingShowSelect").addEventListener("change", e => { selectedBookingShowId = e.target.value; renderBooking(); });
 
+const brandList = () => (state.promotion.brands || []);
+const showBrand = show => (show && show.brand) || "";
+/** Talents réservables sur un show : sa marque + les talents sans marque (sauf si « tous » est coché). */
+function eligibleFor(show, all) {
+  const b = showBrand(show);
+  const base = state.wrestlers;
+  if (!b || all || (state.ui && state.ui.allBrands)) return base;
+  return base.filter(w => !w.brand || w.brand === b);
+}
 const titleHolderIds = t => [t.holderId, t.holder2Id].filter(Boolean);
 const titleHolderLabel = t => titleHolderIds(t).map(id => wName(id)).join(" & ");
 const mtOf = seg => state.matchTypes.find(m => m.id === seg.matchType);
@@ -884,7 +922,7 @@ function formatSegmentTitle(seg) {
 
 let multiPick = [];
 let segWinnerHTML0 = "";
-const segAvailable = () => state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0).sort((x, y) => overallOf(y) - overallOf(x));
+const segAvailable = () => eligibleFor(state.shows.find(s => s.id === selectedBookingShowId)).filter(w => (w.injuryWeeks || 0) === 0).sort((x, y) => overallOf(y) - overallOf(x));
 function multiCfg(mt) {
   if (PWSEngine.layoutOf(mt) !== "multi") return null;
   if (mt.sizes) { const n = mt.sizes.reduce((a, b) => a + b, 0); return { teams: mt.sizes, min: n, max: n, def: n }; }
@@ -945,11 +983,31 @@ document.getElementById("multiAuto").onclick = () => {
   multiPick = segAvailable().slice(0, Math.min(cfg.max, segAvailable().length)).map(w => w.id);
   renderMulti();
 };
+function segDraft() {
+  const f = new FormData(document.getElementById("segmentForm"));
+  const seg = { kind: f.get("kind"), matchType: f.get("matchType"), duration: +f.get("duration"), w1: f.get("w1"), w2: f.get("w2"), w3: f.get("w3"), w4: f.get("w4"), finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId") };
+  const mt = state.matchTypes.find(m => m.id === seg.matchType);
+  if (seg.kind === "match" && PWSEngine.layoutOf(mt) === "multi") seg.pids = multiPick.slice();
+  return seg;
+}
+function updateSegPreview() {
+  let el = document.getElementById("segPreview");
+  if (!el) { el = document.createElement("div"); el.id = "segPreview"; el.className = "insight"; const btn = document.querySelector("#segmentForm button[type=submit]"); btn.before(el); }
+  const seg = segDraft();
+  const ids = PWSEngine.segIds(seg, state.matchTypes);
+  if (!ids.length || (seg.kind === "match" && new Set(ids).size < 2)) { el.textContent = "Note estimée : —"; return; }
+  const p = PWSEngine.previewSegment({ seg, wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, matchTypes: state.matchTypes });
+  const bonus = (typeof relationBonus === "function" && seg.kind === "match" ? relationBonus(PWSEngine.segSides(seg, state.matchTypes.find(m => m.id === seg.matchType))) : 0);
+  el.innerHTML = `Note estimée : <strong class="stars">${p.starsLabel}</strong> (${p.rating}/100)${bonus ? ` · relations ${bonus > 0 ? "+" : ""}${bonus}` : ""}`;
+}
+["change", "input", "click"].forEach(ev => document.getElementById("segmentForm").addEventListener(ev, () => setTimeout(updateSegPreview, 0)));
+
 document.getElementById("multiClear").onclick = () => { multiPick = []; renderMulti(); };
 
 document.getElementById("addSegmentBtn").onclick = () => {
-  const available = state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0);
-  if (available.length < 2) return alert("Il faut au moins 2 talents valides (non blessés).");
+  const showObj = state.shows.find(s => s.id === selectedBookingShowId);
+  const available = eligibleFor(showObj).filter(w => (w.injuryWeeks || 0) === 0);
+  if (available.length < 2) return alert("Il faut au moins 2 talents valides (non blessés) pour cette marque.");
 
   const form = document.getElementById("segmentForm");
   form.reset();
@@ -967,7 +1025,7 @@ document.getElementById("addSegmentBtn").onclick = () => {
     agents.map(a => `<option value="${a.id}">${escapeHTML(a.ringName)} (Psy ${a.psychology})</option>`).join("");
 
   document.getElementById("segTitle").innerHTML = `<option value="">Aucun titre</option>` +
-    state.titles.map(t => `<option value="${t.id}">${escapeHTML(t.name)}</option>`).join("");
+    state.titles.filter(t => { const b = showBrand(showObj); return !b || !t.brand || t.brand === b; }).map(t => `<option value="${t.id}">${escapeHTML(t.name)}</option>`).join("");
 
   document.getElementById("segRivalry").innerHTML = `<option value="">Aucune rivalité</option>` +
     state.rivalries.map(r => `<option value="${r.id}">${escapeHTML(wName(r.w1))} vs ${escapeHTML(wName(r.w2))} (Heat ${r.heat})</option>`).join("");
@@ -977,6 +1035,7 @@ document.getElementById("addSegmentBtn").onclick = () => {
   multiPick = [];
   refreshSegType();
   document.getElementById("segmentDialog").showModal();
+  updateSegPreview();
 };
 
 document.getElementById("segmentForm").addEventListener("submit", e => {
@@ -1040,7 +1099,9 @@ document.getElementById("runShowBtn").onclick = () => {
     const bonusTitle = titleObj ? (titleObj.prestige * 0.1) : 0;
     const bonusRivalry = rivObj ? (rivObj.heat * 0.08 + PWSEngine.rivalryStage(rivObj.heat).bonus) : 0;
     const bonusAgent = raObj ? Math.round((raObj.psychology - 60) * 0.2) : 0;
-    const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent;
+    const sideGroups = seg.kind === "match" ? sideIds : [[seg.w1, seg.w2]];
+    const bonusLife = (typeof relationBonus === "function" ? relationBonus(seg.kind === "match" ? sideIds : [[seg.w1], [seg.w2]]) : 0) + (seg.kind === "match" && typeof teamBonus === "function" ? teamBonus(sideGroups) : 0);
+    const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent + bonusLife;
 
     let sim;
     if (seg.kind === "promo" || seg.kind === "angle") {
@@ -1171,7 +1232,19 @@ document.getElementById("runShowBtn").onclick = () => {
       }
     });
 
-    const chemTag = chemBonus >= 5 ? " · ✨ Bonne alchimie" : chemBonus <= -4 ? " · ⚠ Mauvaise alchimie" : "";
+    if (seg.arcId && Array.isArray(state.arcs)) {
+      const arc = state.arcs.find(x => x.id === seg.arcId);
+      if (arc && arc.status === "active") {
+        const adv = PWSEngine.arcAdvance(arc);
+        arc.lastWeek = state.week;
+        const rv = state.rivalries.find(r => r.id === arc.rivalryId);
+        if (rv) { rv.heat = Math.max(0, Math.min(100, rv.heat + adv.heat + (segRating >= 70 ? 3 : 0))); rv.lastBookedWeek = state.week; }
+        if (typeof pushNews === "function") pushNews(adv.done ? `📖 Arc terminé : ${arc.name}.` : `📖 ${arc.name} — étape ${arc.step}/${arc.total} jouée (${adv.label}).`);
+        if (adv.done) participants.forEach(w => { w.popularity = Math.min(100, (w.popularity || 40) + 2); w.momentum = Math.min(100, (w.momentum ?? 50) + 5); });
+      }
+    }
+
+    const chemTag = (chemBonus + bonusLife) >= 5 ? " · ✨ Bonne alchimie" : (chemBonus + bonusLife) <= -4 ? " · ⚠ Mauvaise alchimie" : "";
     const outcomeText = winnerIds.length ? `Vainqueur : <strong>${escapeHTML(winnerIds.map(wName).join(" & "))}</strong>` : "Angle / Sans décision";
     const beatsHTML = (sim.beats || []).map(b => `<li class="beat beat-${b.type}"><span class="beat-t">${b.t}'</span> ${escapeHTML(b.text)}</li>`).join("");
     segReports.push({ title: formatSegmentTitle(seg), main: isMainEvent, stars: sim.stars, starsLabel: sim.starsLabel, rating: segRating, heat: sim.crowd.heat, crowd: sim.crowd.label, outcome: winnerIds.length ? winnerIds.map(wName).join(" & ") : "", finish: seg.finish, beats: sim.beats, notes: [chemTag.replace(/^ · /, ""), sim.botch ? "⚠ Accroc" : "", sim.magic ? "✨ Moment magique" : "", injuryNote.trim()].filter(Boolean) });
@@ -1196,38 +1269,41 @@ document.getElementById("runShowBtn").onclick = () => {
   const finalRating = Math.round(totalWeightedScore / totalWeight);
   const avgPop = state.wrestlers.length ? state.wrestlers.reduce((a, b) => a + b.popularity, 0) / state.wrestlers.length : 35;
   const tv = getActiveBroadcaster();
-  const fillRate = Math.min(1, Math.max(0.25, (state.promotion.reputation * 0.6 + avgPop * 0.5) / 100));
-  const attendance = Math.round(show.capacity * fillRate);
-  const ticketIncome = attendance * show.ticketPrice * 100;
-  const ppvBonus = (show.type === "PPV" && tv) ? Math.round(attendance * 1500 * tv.reach) : 0;
-  const merchIncome = Math.round(attendance * (finalRating / 10) * 100);
-
   let ppaWages = 0;
   usedWrestlers.forEach(id => {
     const w = state.wrestlers.find(x => x.id === id);
     if (w && w.contract?.type === "ppa") ppaWages += w.contract.pay || 0;
   });
-  const prodCost = PROD_COSTS[state.promotion.prodLevel || 1] * (show.type === "PPV" ? 2 : 1);
-  const net = ticketIncome + ppvBonus + merchIncome - ppaWages - prodCost;
-
+  const prodCost = Math.round(PROD_COSTS[state.promotion.prodLevel || 1] * (0.6 + state.promotion.reputation / 25) * (show.type === "PPV" ? 2 : 1));
+  const eco = PWSEngine.showEconomy({
+    type: show.type, reputation: state.promotion.reputation, rating: finalRating, capacity: show.capacity, ticketPrice: show.ticketPrice,
+    participants: [...usedWrestlers].map(id => state.wrestlers.find(x => x.id === id)).filter(Boolean), broadcaster: tv, avgPop,
+    importance: ({ Unimportant: 0.5, Normal: 1, High: 1.2, Huge: 1.5 })[show.importance] || 1, prodCost, ppaWages
+  });
+  const { attendance, net } = eco;
+  state.tvHistory = (state.tvHistory || []).concat([{ week: state.week, name: show.name, viewers: eco.viewers, type: show.type, rating: finalRating }]).slice(-30);
   addFinanceEntry(`Show : ${show.name} (${attendance} spect.)`, net);
 
-  if (finalRating >= 75) state.promotion.reputation = Math.min(100, state.promotion.reputation + 2);
-  else if (finalRating >= 60) state.promotion.reputation = Math.min(100, state.promotion.reputation + 1);
-  else if (finalRating < 45) state.promotion.reputation = Math.max(1, state.promotion.reputation - 1);
+  {
+    const pr = state.promotion;
+    const d = finalRating >= 75 ? 0.45 : finalRating >= 60 ? 0.2 : finalRating < 45 ? -0.5 : 0;
+    pr.repFrac = (pr.repFrac || 0) + (d > 0 ? d * Math.max(0.1, 1 - pr.reputation / 105) : d);
+    while (pr.repFrac >= 1) { pr.reputation = Math.min(100, pr.reputation + 1); pr.repFrac -= 1; }
+    while (pr.repFrac <= -1) { pr.reputation = Math.max(1, pr.reputation - 1); pr.repFrac += 1; }
+  }
 
   show.status = "Terminé";
-  show.result = { rating: finalRating, attendance, net };
+  show.result = { rating: finalRating, attendance, net, viewers: eco.viewers, ppvBuys: eco.ppvBuys, merch: eco.merchIncome, ticket: eco.ticketIncome, ppvIncome: eco.ppvIncome };
   state.lastShowRating = finalRating;
   if (typeof pushNews === "function") pushNews(`${show.name} : note ${finalRating}/100, ${attendance} spectateurs, ${euro(net)}.`);
-  if (typeof openShowReport === "function") openShowReport({ showName: show.name, rating: finalRating, attendance, capacity: show.capacity, net, repDelta: state.promotion.reputation - repBefore, segs: segReports });
+  if (typeof openShowReport === "function") openShowReport({ showName: show.name, eco, rating: finalRating, attendance, capacity: show.capacity, net, repDelta: state.promotion.reputation - repBefore, segs: segReports });
 
   const resBox = document.getElementById("matchResult");
   resBox.classList.remove("hidden");
   resBox.innerHTML = `
     <div class="eyebrow">RAPPORT PWS · NOTE GLOBALE ${finalRating}/100</div>
     <h3>${escapeHTML(show.name)} — ${finalRating}/100</h3>
-    <p><strong>Affluence :</strong> ${attendance} / ${show.capacity} · <strong>Bilan net :</strong> ${euro(net)}</p>
+    <p><strong>Affluence :</strong> ${attendance} / ${show.capacity} · <strong>Bilan net :</strong> ${euro(net)}${show.type === "PPV" ? ` · ${eco.ppvBuys.toLocaleString("fr-FR")} achats PPV` : ` · ${eco.viewers.toFixed(2)} M téléspectateurs`}</p>
     ${reportHTML.join("")}
   `;
 
@@ -1779,7 +1855,12 @@ function normalizeWorkerRecord(rawW) {
     mic: clampStat(rawW.mic ?? rawW.Microphone ?? rawW.Mic, 68),
     stamina: clampStat(rawW.stamina ?? rawW.Stamina ?? rawW.Resilience, 72),
     popularity: clampStat(rawW.popularity ?? rawW.Popularity ?? rawW.Overness, 45),
-    momentum: 50,
+    momentum: Number.isFinite(Number(rawW.momentum)) ? Math.max(0, Math.min(100, Number(rawW.momentum))) : 50,
+    brand: String(rawW.brand || "").trim(),
+    push: String(rawW.push || "").trim(),
+    traits: Array.isArray(rawW.traits) ? rawW.traits.slice(0, 8) : [],
+    moves: Array.isArray(rawW.moves) ? rawW.moves.slice(0, 10).map(String) : [],
+    gender: rawW.gender === "F" ? "F" : "M",
     morale: clampStat(rawW.morale ?? rawW.Morale, 85),
     fatigue: 0,
     injuryWeeks: 0,
@@ -1787,7 +1868,7 @@ function normalizeWorkerRecord(rawW) {
     losses: 0,
     contract: {
       type: rawW.contract?.type === "ppa" ? "ppa" : "exclusive",
-      pay: Math.max(10000, Number(rawW.contract?.pay || rawW.askingPay || rawW.Pay || 250000) || 250000),
+      pay: Math.max(5000, Number(rawW.contract?.pay || rawW.askingPay || rawW.Pay || 250000) || 250000),
       weeksLeft: Math.max(1, Number(rawW.contract?.weeksLeft || 24) || 24)
     },
     askingPay: Math.max(10000, Number(rawW.askingPay || rawW.Pay || 250000) || 250000),
@@ -1828,6 +1909,7 @@ function applyImportedDatabase(db, labelName) {
     if (p.name) nextState.promotion.name = p.name;
     if (p.abbr) nextState.promotion.abbr = p.abbr;
     if (p.pic) nextState.promotion.pic = p.pic;
+    if (Array.isArray(p.brands)) nextState.promotion.brands = p.brands;
     if (Number.isFinite(p.reputation)) nextState.promotion.reputation = p.reputation;
     if (Number.isFinite(p.balance) && p.balance > 0) nextState.promotion.balance = Math.round(p.balance);
     if (p.broadcasterId && nextState.broadcasters.some(b => b.id === p.broadcasterId)) nextState.promotion.broadcasterId = p.broadcasterId;
@@ -1858,6 +1940,7 @@ function applyImportedDatabase(db, labelName) {
         image: "",
         pic: t.pic || "",
         tag: isTag,
+        brand: t.brand || "",
         holder2Id: isTag && holder2 ? holder2.id : "",
         prestige: Math.max(10, Math.min(100, Number(t.prestige || t.Prestige || 75) || 75)),
         holderId: holder ? holder.id : "",
@@ -1871,13 +1954,19 @@ function applyImportedDatabase(db, labelName) {
       id: crypto.randomUUID(),
       name: String(tm.name || tm.Name || "Team").trim(),
       members: Array.isArray(tm.members) ? tm.members : String(tm.members || tm.Members || "").split("|").map(s => s.trim()).filter(Boolean),
-      type: String(tm.type || "Tag")
+      type: String(tm.type || "Tag"),
+      exp: Number(tm.exp) || 0
     }));
   }
 
   if (Array.isArray(db.recurringShows) && db.recurringShows.length) {
-    nextState.recurringShows = db.recurringShows.map(r => ({ id: crypto.randomUUID(), name: r.name, type: r.type || "TV", intervalDays: r.intervalDays || 7, nextDate: r.nextDate || nextState.currentDate, venue: r.venue || "Arène", capacity: r.capacity || 3000, ticketPrice: r.ticketPrice || 30, pic: r.pic || "" }));
+    nextState.recurringShows = db.recurringShows.map(r => ({ id: crypto.randomUUID(), name: r.name, type: r.type || "TV", intervalDays: r.intervalDays || 7, nextDate: r.nextDate || nextState.currentDate, venue: r.venue || "Arène", capacity: r.capacity || 3000, ticketPrice: r.ticketPrice || 30, pic: r.pic || "", brand: r.brand || "", importance: r.importance || "" }));
   }
+  nextState.relations = [];
+  (db.relations || []).forEach(r => {
+    const A = nextState.wrestlers.find(w => w.ringName === r.a), B = nextState.wrestlers.find(w => w.ringName === r.b);
+    if (A && B) nextState.relations.push({ a: A.id, b: B.id, v: r.v, tag: r.tag || "" });
+  });
   const rawRivalries = db.starterRivalries || [];
   rawRivalries.forEach(sr => {
     const w1 = nextState.wrestlers.find(w => w.ringName === sr.w1Name), w2 = nextState.wrestlers.find(w => w.ringName === sr.w2Name);
