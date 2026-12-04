@@ -384,6 +384,62 @@
     return i !== null && i >= 0 && i < n ? i : null;
   }
 
+
+  // ------------------------------------------------------------ ARCS DE STORYLINE (multi-semaines)
+  const ARC_TYPES = {
+    feud: { name: "Rivalité classique", tag: false, steps: [
+      { label: "Provocation au micro", kind: "promo", heat: 8 },
+      { label: "Embuscade en coulisses", kind: "angle", angleId: "backstage_attack", heat: 12 },
+      { label: "Premier duel (victoire sale du vilain)", kind: "match", matchType: "1v1", winner: "heel", finish: "distraction", heat: 10, duration: 12 },
+      { label: "Revanche extrême", kind: "match", matchType: "hardcore", winner: "face", finish: "clean", heat: 8, duration: 15 },
+      { label: "Blow-off en cage", kind: "match", matchType: "cage", winner: "face", finish: "clean", heat: 0, duration: 20, final: true }
+    ] },
+    title_chase: { name: "Course au titre", tag: false, title: true, steps: [
+      { label: "Défi de championnat", kind: "angle", angleId: "title_challenge", heat: 10 },
+      { label: "Face-à-face au micro", kind: "promo", heat: 8 },
+      { label: "Victoire surprise hors titre", kind: "match", matchType: "1v1", winner: "A", finish: "distraction", heat: 10, duration: 12 },
+      { label: "Match pour le titre", kind: "match", matchType: "1v1", winner: "B", finish: "clean", heat: 12, title: true, duration: 18 },
+      { label: "Revanche : le sacre", kind: "match", matchType: "1v1", winner: "A", finish: "clean", heat: 0, title: true, duration: 20, final: true }
+    ] },
+    tag_feud: { name: "Guerre d'équipes", tag: true, steps: [
+      { label: "Provocation au micro", kind: "promo", heat: 8 },
+      { label: "Intervention surprise", kind: "angle", angleId: "run_in", heat: 12 },
+      { label: "Premier duel par équipes", kind: "match", matchType: "tag", winner: "B", finish: "distraction", heat: 10, duration: 12 },
+      { label: "Revanche : Tables", kind: "match", matchType: "tag_tables", winner: "A", finish: "clean", heat: 8, duration: 15, title: true },
+      { label: "Blow-off : Tag Cage", kind: "match", matchType: "tag_cage", winner: "A", finish: "clean", heat: 0, duration: 20, final: true, title: true }
+    ] }
+  };
+  function newArc(type, o) {
+    const t = ARC_TYPES[type];
+    return Object.assign({ id: uid(), type, name: "", step: 0, status: "active", startedWeek: 0, lastWeek: 0, w1: "", w2: "", w3: "", w4: "", titleId: "", rivalryId: "", pid: "" }, o, { total: t.steps.length });
+  }
+  /** Segment à booker pour la prochaine étape de l'arc (ou null si terminé). */
+  function arcStepSeg(arc, ctx) {
+    const t = ARC_TYPES[arc.type]; const st = t && t.steps[arc.step];
+    if (!st || arc.status !== "active") return null;
+    const mts = (ctx && ctx.matchTypes) || [];
+    const has = id => !mts.length || mts.some(m => m.id === id);
+    const byId = id => ((ctx && ctx.wrestlers) || []).find(w => w.id === id);
+    const heelIsA = (byId(arc.w1) || {}).alignment === "Heel";
+    let winnerSide = "A";
+    if (st.winner === "B") winnerSide = "B";
+    else if (st.winner === "heel") winnerSide = heelIsA ? "A" : "B";
+    else if (st.winner === "face") winnerSide = heelIsA ? "B" : "A";
+    const seg = { id: uid(), kind: st.kind === "match" ? "match" : st.kind, matchType: has(st.matchType) ? st.matchType : (t.tag ? "tag" : "1v1"), duration: st.duration || 8,
+      w1: arc.w1, w2: arc.w2, w3: arc.w3 || "", w4: arc.w4 || "", roadAgentId: "", winnerSide: st.kind === "match" ? winnerSide : "A", finish: st.kind === "match" ? (st.finish || "clean") : (st.kind === "promo" ? "promo" : "clean"),
+      titleId: st.title ? arc.titleId || "" : "", rivalryId: arc.rivalryId || "", angleId: st.kind === "angle" ? st.angleId : "", arcId: arc.id };
+    if (!t.tag || st.kind !== "match") { seg.w3 = ""; seg.w4 = ""; }
+    return seg;
+  }
+  /** Fait avancer l'arc après un segment joué. Renvoie { done, heat, label }. */
+  function arcAdvance(arc) {
+    const t = ARC_TYPES[arc.type]; const st = t.steps[arc.step];
+    arc.step += 1;
+    const done = arc.step >= t.steps.length;
+    if (done) arc.status = "done";
+    return { done, heat: st ? st.heat || 0 : 0, label: st ? st.label : "" };
+  }
+
   // ------------------------------------------------------------ PROMO
   const PROMO_LINES = {
     great: [
@@ -570,6 +626,18 @@
     const segs = [];
     const mk = o => Object.assign({ id: uid(), kind: "match", matchType: "1v1", duration: 10, w1: "", w2: "", w3: "", w4: "", roadAgentId: agentId, winnerSide: "A", finish: "clean", titleId: "", rivalryId: "", importance: 0 }, o);
 
+    // Arcs de storyline : prochaine étape (2 maximum par show)
+    let arcCount = 0;
+    (ctx.arcs || []).filter(a => a.status === "active").forEach(a => {
+      if (segs.length >= max || arcCount >= 2) return;
+      const ids = [a.w1, a.w2, ARC_TYPES[a.type].tag ? a.w3 : "", ARC_TYPES[a.type].tag ? a.w4 : ""].filter(Boolean);
+      if (!ids.length || !ids.every(id => free(id))) return;
+      const seg = arcStepSeg(a, ctx); if (!seg) return;
+      ids.forEach(id => used.add(id));
+      seg.roadAgentId = agentId; seg.importance = seg.kind === "match" ? 70 + (seg.titleId ? 20 : 0) : 35; arcCount++;
+      segs.push(Object.assign(mk({}), seg));
+    });
+
     // Rivalités (les plus chaudes d'abord)
     [...(ctx.rivalries || [])].sort((a, b) => b.heat - a.heat).forEach(r => {
       if (segs.length >= max) return;
@@ -600,6 +668,22 @@
       const champWins = rng() < 0.7;
       segs.push(mk({ w1: champ.id, w2: chal.id, duration: 15, winnerSide: champWins ? "A" : "B", finish: champWins && champ.alignment === "Heel" ? "distraction" : "clean", titleId: t.id, importance: 55 + (t.prestige || 50) / 3 }));
     });
+
+    // Défenses de titres par équipes
+    if (has("tag")) {
+      (ctx.titles || []).filter(t => t.tag && t.holderId && t.holder2Id).forEach(t => {
+        if (segs.length >= max || segs.some(s => s.titleId === t.id)) return;
+        const c1 = free(t.holderId), c2 = free(t.holder2Id);
+        if (!c1 || !c2) return;
+        const teamPairs = (ctx.teams || []).filter(tm => tm.type !== "Stable").map(tm => (tm.members || []).map(n => pool.find(w => w.ringName === n)).filter(w => w && !used.has(w.id) && w !== c1 && w !== c2)).filter(m => m.length >= 2);
+        let opp = teamPairs.sort((a, b) => (ovr(b[0]) + ovr(b[1])) - (ovr(a[0]) + ovr(a[1])))[0];
+        if (!opp) opp = pool.filter(w => !used.has(w.id) && w !== c1 && w !== c2).sort((a, b) => strength(b) - strength(a)).slice(0, 2);
+        if (!opp || opp.length < 2) return;
+        [c1, c2, opp[0], opp[1]].forEach(w => used.add(w.id));
+        const champWins = rng() < 0.65;
+        segs.push(mk({ matchType: "tag", duration: 14, w1: c1.id, w3: c2.id, w2: opp[0].id, w4: opp[1].id, winnerSide: champWins ? "A" : "B", titleId: t.id, importance: 52 + (t.prestige || 40) / 3 }));
+      });
+    }
 
     // Tag teams
     if (has("tag")) {
@@ -783,7 +867,7 @@
     return out;
   }
 
-  const api = { layoutOf, segSides, segIds, winnerIndex, mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
+  const api = { ARC_TYPES, newArc, arcStepSeg, arcAdvance, layoutOf, segSides, segIds, winnerIndex, mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PWSEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -12,6 +12,7 @@ function ensureExtrasState() {
   if (!Array.isArray(state.sponsorOffers)) state.sponsorOffers = [];
   if (!Array.isArray(state.poachOffers)) state.poachOffers = [];
   if (!Array.isArray(state.requests)) state.requests = [];
+  if (!Array.isArray(state.arcs)) state.arcs = [];
   if (state.lastShowRating === undefined) state.lastShowRating = null;
   if (!state.sponsorOffers.length && state.sponsors.length < 3) {
     state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name), state.sponsorPool);
@@ -180,7 +181,9 @@ function ensureStoryTab() {
   pane.id = "utab-story";
   pane.className = "utab-pane hidden";
   pane.innerHTML = `
-    <div class="section-head" style="margin-top:6px"><h3>Idées de storylines</h3><button class="text-btn" id="refreshStoryBtn">Actualiser</button></div>
+    <div class="section-head" style="margin-top:6px"><h3>Arcs en cours</h3><button class="text-btn" id="newArcBtn">+ Nouvel arc</button></div>
+    <div id="arcList" class="list"></div>
+    <div class="section-head" style="margin-top:14px"><h3>Idées de storylines</h3><button class="text-btn" id="refreshStoryBtn">Actualiser</button></div>
     <div id="storyList" class="list"></div>`;
   document.getElementById("universe").appendChild(pane);
   btn.onclick = () => {
@@ -208,8 +211,8 @@ function applyStoryline(sg) {
     return r;
   };
   if (sg.type === "new_rivalry") {
-    addRiv(p);
     pushNews(`⚡ Nouvelle rivalité : ${wName(p.w1)} vs ${wName(p.w2)}.`);
+    startArc("feud", { w1: p.w1, w2: p.w2, heat: p.heat });
   } else if (sg.type === "title_feud") {
     if (p.rivalryId) {
       const r = state.rivalries.find(x => x.id === p.rivalryId);
@@ -218,6 +221,7 @@ function applyStoryline(sg) {
     const c = byId(p.w1);
     if (c) c.momentum = Math.min(100, (c.momentum ?? 50) + 5);
     pushNews(`🏆 ${wName(p.w1)} lance un défi à ${wName(p.w2)}.`);
+    if (p.titleId && !state.arcs.some(a => a.status === "active" && a.w1 === p.w1 && a.w2 === p.w2)) startArc("title_chase", { w1: p.w1, w2: p.w2, titleId: p.titleId });
   } else if (sg.type === "betrayal") {
     const a = byId(p.betrayerId), v = byId(p.victimId);
     if (a) { a.alignment = "Heel"; a.momentum = Math.min(100, (a.momentum ?? 50) + 10); }
@@ -253,7 +257,85 @@ function applyStoryline(sg) {
   save();
 }
 
+function arcShowFor(arc) {
+  const brandOf = id => (state.wrestlers.find(w => w.id === id) || {}).brand || "";
+  const bs = [brandOf(arc.w1), brandOf(arc.w2)].filter(Boolean);
+  return state.shows.filter(s => s.status !== "Terminé" && !(s.card || []).some(c => c.arcId === arc.id) && (!s.brand || !bs.length || bs.every(b => b === s.brand)))
+    .sort((p, q) => (p.date || "").localeCompare(q.date || "") || p.week - q.week)[0];
+}
+function bookArcStep(arc) {
+  const show = arcShowFor(arc);
+  if (!show) return alert("Aucun show à venir compatible (marque) pour cette étape.");
+  const ctx = { wrestlers: state.wrestlers, matchTypes: state.matchTypes };
+  const seg = EX.arcStepSeg(arc, ctx);
+  if (!seg) return;
+  const agent = state.wrestlers.find(w => w.role === "Road Agent" || (w.psychology || 0) >= 80);
+  seg.roadAgentId = agent ? agent.id : "";
+  show.card = show.card || [];
+  show.card.push(seg);
+  pushNews(`📖 ${arc.name} : « ${EX.ARC_TYPES[arc.type].steps[arc.step].label} » ajouté au show ${show.name} (${show.date}).`);
+  save();
+}
+function renderArcs() {
+  const box = document.getElementById("arcList");
+  if (!box) return;
+  const arcs = state.arcs.filter(a => a.status === "active");
+  box.innerHTML = arcs.length ? arcs.map(a => {
+    const t = EX.ARC_TYPES[a.type], st = t.steps[a.step];
+    const inCard = state.shows.some(s => s.status !== "Terminé" && (s.card || []).some(c => c.arcId === a.id));
+    return `<article class="item-card story-card"><div class="avatar">📖</div><div class="card-main">
+      <strong>${escapeHTML(a.name)}</strong>
+      <small>${escapeHTML(t.name)} · étape ${a.step + 1}/${a.total} : <strong>${escapeHTML(st ? st.label : "")}</strong></small>
+      <div class="crowd-bar"><i style="width:${Math.round(a.step / a.total * 100)}%"></i></div>
+      <div style="display:flex;gap:6px;margin-top:8px"><button class="primary-btn arc-book" data-id="${a.id}" ${inCard ? "disabled" : ""}>${inCard ? "Déjà à la carte" : "Booker l'étape"}</button><button class="secondary-btn arc-drop" data-id="${a.id}">Abandonner</button></div>
+    </div></article>`;
+  }).join("") : `<div class="empty-card">Aucun arc. Lance une rivalité depuis les idées ci-dessous, ou crée un arc de 5 semaines.</div>`;
+  box.querySelectorAll(".arc-book").forEach(b => b.onclick = () => { const a = state.arcs.find(x => x.id === b.dataset.id); if (a) bookArcStep(a); });
+  box.querySelectorAll(".arc-drop").forEach(b => b.onclick = () => { const a = state.arcs.find(x => x.id === b.dataset.id); if (a && confirm("Abandonner cet arc ?")) { a.status = "dropped"; save(); } });
+}
+/** Crée un arc (et la rivalité associée si besoin). */
+function startArc(type, o) {
+  const t = EX.ARC_TYPES[type];
+  let rv = state.rivalries.find(r => (r.w1 === o.w1 && r.w2 === o.w2) || (r.w1 === o.w2 && r.w2 === o.w1));
+  if (!rv) { rv = { id: crypto.randomUUID(), w1: o.w1, w2: o.w2, heat: o.heat || 25, titleId: o.titleId || "", lastBookedWeek: state.week }; state.rivalries.push(rv); }
+  const names = t.tag ? `${wName(o.w1)} & ${wName(o.w3)} vs ${wName(o.w2)} & ${wName(o.w4)}` : `${wName(o.w1)} vs ${wName(o.w2)}`;
+  const arc = EX.newArc(type, Object.assign({}, o, { name: `${t.name} : ${names}`, startedWeek: state.week, lastWeek: state.week, rivalryId: rv.id }));
+  state.arcs.push(arc);
+  pushNews(`📖 Nouvel arc : ${arc.name}.`);
+  return arc;
+}
+function openNewArcDialog() {
+  let d = document.getElementById("arcDialog");
+  if (!d) { d = document.createElement("dialog"); d.id = "arcDialog"; document.body.appendChild(d); }
+  const opts = state.wrestlers.filter(w => w.role === "Wrestler").map(w => `<option value="${w.id}">${escapeHTML(w.ringName)}</option>`).join("");
+  d.innerHTML = `<form method="dialog" class="dialog-body" style="padding:16px;display:grid;gap:10px">
+    <div class="dialog-head"><div><div class="eyebrow">STORYLINE</div><h2>Nouvel arc de 5 semaines</h2></div><button class="close-btn" type="button" id="arcX">✕</button></div>
+    <label>Type<select id="arcType"><option value="feud">Rivalité classique</option><option value="title_chase">Course au titre</option><option value="tag_feud">Guerre d'équipes</option></select></label>
+    <label>Protagoniste (A)<select id="arcW1">${opts}</select></label>
+    <label>Adversaire (B)<select id="arcW2">${opts}</select></label>
+    <div id="arcTagRow" class="hidden" style="display:grid;gap:10px"><label>Partenaire de A<select id="arcW3">${opts}</select></label><label>Partenaire de B<select id="arcW4">${opts}</select></label></div>
+    <label id="arcTitleRow" class="hidden">Titre en jeu<select id="arcTitle"><option value="">—</option>${state.titles.map(t => `<option value="${t.id}">${escapeHTML(t.name)}</option>`).join("")}</select></label>
+    <button class="primary-btn full" type="button" id="arcGo">Lancer l'arc</button></form>`;
+  const g = id => document.getElementById(id);
+  const upd = () => { const t = g("arcType").value; g("arcTagRow").classList.toggle("hidden", t !== "tag_feud"); g("arcTitleRow").classList.toggle("hidden", t === "feud"); };
+  g("arcType").onchange = upd; upd();
+  const sel = [...g("arcW2").options]; if (sel[1]) g("arcW2").value = sel[1].value;
+  const s3 = [...g("arcW3").options]; if (s3[2]) g("arcW3").value = s3[2].value; const s4 = [...g("arcW4").options]; if (s4[3]) g("arcW4").value = s4[3].value;
+  g("arcX").onclick = () => d.close();
+  g("arcGo").onclick = () => {
+    const type = g("arcType").value, o = { w1: g("arcW1").value, w2: g("arcW2").value, titleId: g("arcTitle").value || "" };
+    if (type === "tag_feud") { o.w3 = g("arcW3").value; o.w4 = g("arcW4").value; }
+    const ids = [o.w1, o.w2, o.w3, o.w4].filter(Boolean);
+    if (new Set(ids).size !== ids.length) return alert("Choisis des catcheurs différents.");
+    if (type === "title_chase" && !o.titleId) return alert("Choisis le titre en jeu (A est le challenger, B le champion).");
+    startArc(type, o); d.close(); save();
+  };
+  d.showModal();
+}
+
 function renderStorylines() {
+  renderArcs();
+  const nb = document.getElementById("newArcBtn"); if (nb) nb.onclick = openNewArcDialog;
   const list = document.getElementById("storyList");
   if (!list) return;
   const sugg = EX.suggestStorylines({ wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, teams: state.teams, week: state.week });
@@ -538,6 +620,11 @@ function renderMgmtExtras() {
 // Tick hebdomadaire appelé par app.js au changement de semaine
 function extrasWeeklyTick() {
   ensureExtrasState();
+  state.arcs.filter(a => a.status === "active").forEach(a => {
+    const ids = [a.w1, a.w2, EX.ARC_TYPES[a.type].tag ? a.w3 : "", EX.ARC_TYPES[a.type].tag ? a.w4 : ""].filter(Boolean);
+    if (!ids.every(id => state.wrestlers.some(w => w.id === id))) { a.status = "dropped"; pushNews(`📖 Arc annulé (un participant a quitté la compagnie) : ${a.name}.`); }
+    else if (state.week - (a.lastWeek || a.startedWeek) >= 6) { const rv = state.rivalries.find(r => r.id === a.rivalryId); if (rv) rv.heat = Math.max(0, rv.heat - 4); }
+  });
 
   // Sponsors
   state.sponsors.slice().forEach(sp => {

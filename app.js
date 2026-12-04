@@ -869,7 +869,7 @@ function autoBookShow(show) {
   if (pool.length < 2) return alert("Il faut au moins 2 catcheurs disponibles pour Auto-Book.");
   if ((show.card || []).length && !confirm("Remplacer la carte actuelle par une carte générée ?")) return;
   const segs = PWSEngine.autoBookCard({
-    wrestlers: elig, rivalries: state.rivalries, titles: state.titles.filter(t => !showBrand(show) || !t.brand || t.brand === showBrand(show)), teams: state.teams,
+    arcs: state.arcs || [], wrestlers: elig, rivalries: state.rivalries, titles: state.titles.filter(t => !showBrand(show) || !t.brand || t.brand === showBrand(show)), teams: state.teams,
     matchTypes: state.matchTypes, maxSegments: show.type === "PPV" ? 6 : 4
   });
   if (!segs.length) return alert("Impossible de générer une carte avec le roster actuel.");
@@ -1197,6 +1197,18 @@ document.getElementById("runShowBtn").onclick = () => {
         if (pw) pw.morale = Math.min(100, pw.morale + 15);
       }
     });
+
+    if (seg.arcId && Array.isArray(state.arcs)) {
+      const arc = state.arcs.find(x => x.id === seg.arcId);
+      if (arc && arc.status === "active") {
+        const adv = PWSEngine.arcAdvance(arc);
+        arc.lastWeek = state.week;
+        const rv = state.rivalries.find(r => r.id === arc.rivalryId);
+        if (rv) { rv.heat = Math.max(0, Math.min(100, rv.heat + adv.heat + (segRating >= 70 ? 3 : 0))); rv.lastBookedWeek = state.week; }
+        if (typeof pushNews === "function") pushNews(adv.done ? `📖 Arc terminé : ${arc.name}.` : `📖 ${arc.name} — étape ${arc.step}/${arc.total} jouée (${adv.label}).`);
+        if (adv.done) participants.forEach(w => { w.popularity = Math.min(100, (w.popularity || 40) + 2); w.momentum = Math.min(100, (w.momentum ?? 50) + 5); });
+      }
+    }
 
     const chemTag = chemBonus >= 5 ? " · ✨ Bonne alchimie" : chemBonus <= -4 ? " · ⚠ Mauvaise alchimie" : "";
     const outcomeText = winnerIds.length ? `Vainqueur : <strong>${escapeHTML(winnerIds.map(wName).join(" & "))}</strong>` : "Angle / Sans décision";
