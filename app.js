@@ -228,6 +228,8 @@ function syncRecurringShows() {
             ticketPrice: rule.ticketPrice || 35,
             image: "",
             pic: rule.pic || "",
+            brand: rule.brand || "",
+            importance: rule.importance || "",
             status: "Programmé",
             card: [],
             result: null
@@ -444,7 +446,18 @@ function renderAlerts() {
 }
 
 // ROSTER
+function syncBrandFilter() {
+  const sel = document.getElementById("rosterFilter");
+  if (!sel) return;
+  const want = brandList().map(b => b.name);
+  const have = [...sel.options].filter(o => o.value.startsWith("brand:")).map(o => o.value.slice(6));
+  if (want.join("|") === have.join("|")) return;
+  [...sel.options].filter(o => o.value.startsWith("brand:")).forEach(o => o.remove());
+  want.forEach(n => { const o = document.createElement("option"); o.value = "brand:" + n; o.textContent = "Marque : " + n; sel.appendChild(o); });
+}
+
 function renderRoster() {
+  syncBrandFilter();
   const q = (document.getElementById("rosterSearch").value || "").toLowerCase();
   const filter = document.getElementById("rosterFilter").value;
   const list = document.getElementById("rosterList");
@@ -465,6 +478,7 @@ function renderRoster() {
     if (filter === "champ") return Boolean(heldTitlesMap[w.id]?.length);
     if (filter === "injured") return (w.injuryWeeks || 0) > 0;
     if (filter === "expiring") return (w.contract?.weeksLeft ?? 99) <= 4;
+    if (filter.startsWith("brand:")) return (w.brand || "") === filter.slice(6);
     return true;
   });
 
@@ -483,7 +497,7 @@ function renderRoster() {
       ${avatarHTML(w.image, w.ringName, w)}
       <div class="card-main">
         <strong>${escapeHTML(w.ringName)} ${w.role !== "Wrestler" ? `<span class="badge">${escapeHTML(w.role)}</span>` : ""}</strong>
-        <small>${escapeHTML(w.style)} · Pop ${w.popularity} · Mom. ${w.momentum ?? 50} · Moral ${w.morale}%</small>
+        <small>${escapeHTML(w.style)}${w.brand ? " · " + escapeHTML(w.brand) : ""} · Pop ${w.popularity} · Mom. ${w.momentum ?? 50} · Moral ${w.morale}%${w.push ? " · " + escapeHTML(w.push) : ""}</small>
         <div class="badge-row">
           <span class="badge ${alignClass}">${escapeHTML(w.alignment)}</span>
           <span class="badge">${w.contract?.type === "exclusive" ? "Exclusif" : "PPA"} · ${euro(w.contract?.pay || 0)} (${w.contract?.weeksLeft ?? 0}s)</span>
@@ -579,6 +593,8 @@ function openWrestlerForm(w = null) {
   document.getElementById("wrestlerPreview").src = w?.image || "";
   form.elements.ringName.value = w?.ringName || "";
   form.elements.role.value = w?.role || "Wrestler";
+  form.elements.brand.innerHTML = `<option value="">Aucune / toutes</option>` + brandList().map(b => `<option value="${escapeHTML(b.name)}">${escapeHTML(b.name)}</option>`).join("");
+  form.elements.brand.value = w?.brand || "";
   form.elements.gimmick.value = w?.gimmick || "";
   form.elements.finisher.value = w?.finisher || "";
   form.elements.age.value = w?.age || 27;
@@ -614,7 +630,7 @@ document.getElementById("wrestlerForm").addEventListener("submit", e => {
   const ringName = (f.get("ringName") || "").trim();
   if (!ringName) return;
   const payload = {
-    ringName, role: f.get("role"), image: (f.get("imageUrl") || "").trim(),
+    ringName, role: f.get("role"), brand: f.get("brand") || "", image: (f.get("imageUrl") || "").trim(),
     gimmick: (f.get("gimmick") || "").trim(), finisher: (f.get("finisher") || "").trim() || "Finisher",
     age: +f.get("age"), alignment: f.get("alignment"), style: f.get("style"),
     popularity: +f.get("popularity"), inRing: +f.get("inRing"), psychology: +f.get("psychology"),
@@ -848,11 +864,12 @@ function renderBooking() {
 }
 
 function autoBookShow(show) {
-  const pool = state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent");
+  const elig = eligibleFor(show);
+  const pool = elig.filter(w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent");
   if (pool.length < 2) return alert("Il faut au moins 2 catcheurs disponibles pour Auto-Book.");
   if ((show.card || []).length && !confirm("Remplacer la carte actuelle par une carte générée ?")) return;
   const segs = PWSEngine.autoBookCard({
-    wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, teams: state.teams,
+    wrestlers: elig, rivalries: state.rivalries, titles: state.titles.filter(t => !showBrand(show) || !t.brand || t.brand === showBrand(show)), teams: state.teams,
     matchTypes: state.matchTypes, maxSegments: show.type === "PPV" ? 6 : 4
   });
   if (!segs.length) return alert("Impossible de générer une carte avec le roster actuel.");
@@ -863,6 +880,15 @@ function autoBookShow(show) {
 
 document.getElementById("bookingShowSelect").addEventListener("change", e => { selectedBookingShowId = e.target.value; renderBooking(); });
 
+const brandList = () => (state.promotion.brands || []);
+const showBrand = show => (show && show.brand) || "";
+/** Talents réservables sur un show : sa marque + les talents sans marque (sauf si « tous » est coché). */
+function eligibleFor(show, all) {
+  const b = showBrand(show);
+  const base = state.wrestlers;
+  if (!b || all || (state.ui && state.ui.allBrands)) return base;
+  return base.filter(w => !w.brand || w.brand === b);
+}
 const titleHolderIds = t => [t.holderId, t.holder2Id].filter(Boolean);
 const titleHolderLabel = t => titleHolderIds(t).map(id => wName(id)).join(" & ");
 const mtOf = seg => state.matchTypes.find(m => m.id === seg.matchType);
@@ -884,7 +910,7 @@ function formatSegmentTitle(seg) {
 
 let multiPick = [];
 let segWinnerHTML0 = "";
-const segAvailable = () => state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0).sort((x, y) => overallOf(y) - overallOf(x));
+const segAvailable = () => eligibleFor(state.shows.find(s => s.id === selectedBookingShowId)).filter(w => (w.injuryWeeks || 0) === 0).sort((x, y) => overallOf(y) - overallOf(x));
 function multiCfg(mt) {
   if (PWSEngine.layoutOf(mt) !== "multi") return null;
   if (mt.sizes) { const n = mt.sizes.reduce((a, b) => a + b, 0); return { teams: mt.sizes, min: n, max: n, def: n }; }
@@ -948,8 +974,9 @@ document.getElementById("multiAuto").onclick = () => {
 document.getElementById("multiClear").onclick = () => { multiPick = []; renderMulti(); };
 
 document.getElementById("addSegmentBtn").onclick = () => {
-  const available = state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0);
-  if (available.length < 2) return alert("Il faut au moins 2 talents valides (non blessés).");
+  const showObj = state.shows.find(s => s.id === selectedBookingShowId);
+  const available = eligibleFor(showObj).filter(w => (w.injuryWeeks || 0) === 0);
+  if (available.length < 2) return alert("Il faut au moins 2 talents valides (non blessés) pour cette marque.");
 
   const form = document.getElementById("segmentForm");
   form.reset();
@@ -967,7 +994,7 @@ document.getElementById("addSegmentBtn").onclick = () => {
     agents.map(a => `<option value="${a.id}">${escapeHTML(a.ringName)} (Psy ${a.psychology})</option>`).join("");
 
   document.getElementById("segTitle").innerHTML = `<option value="">Aucun titre</option>` +
-    state.titles.map(t => `<option value="${t.id}">${escapeHTML(t.name)}</option>`).join("");
+    state.titles.filter(t => { const b = showBrand(showObj); return !b || !t.brand || t.brand === b; }).map(t => `<option value="${t.id}">${escapeHTML(t.name)}</option>`).join("");
 
   document.getElementById("segRivalry").innerHTML = `<option value="">Aucune rivalité</option>` +
     state.rivalries.map(r => `<option value="${r.id}">${escapeHTML(wName(r.w1))} vs ${escapeHTML(wName(r.w2))} (Heat ${r.heat})</option>`).join("");
@@ -1779,7 +1806,11 @@ function normalizeWorkerRecord(rawW) {
     mic: clampStat(rawW.mic ?? rawW.Microphone ?? rawW.Mic, 68),
     stamina: clampStat(rawW.stamina ?? rawW.Stamina ?? rawW.Resilience, 72),
     popularity: clampStat(rawW.popularity ?? rawW.Popularity ?? rawW.Overness, 45),
-    momentum: 50,
+    momentum: Number.isFinite(Number(rawW.momentum)) ? Math.max(0, Math.min(100, Number(rawW.momentum))) : 50,
+    brand: String(rawW.brand || "").trim(),
+    push: String(rawW.push || "").trim(),
+    traits: Array.isArray(rawW.traits) ? rawW.traits.slice(0, 8) : [],
+    gender: rawW.gender === "F" ? "F" : "M",
     morale: clampStat(rawW.morale ?? rawW.Morale, 85),
     fatigue: 0,
     injuryWeeks: 0,
@@ -1787,7 +1818,7 @@ function normalizeWorkerRecord(rawW) {
     losses: 0,
     contract: {
       type: rawW.contract?.type === "ppa" ? "ppa" : "exclusive",
-      pay: Math.max(10000, Number(rawW.contract?.pay || rawW.askingPay || rawW.Pay || 250000) || 250000),
+      pay: Math.max(5000, Number(rawW.contract?.pay || rawW.askingPay || rawW.Pay || 250000) || 250000),
       weeksLeft: Math.max(1, Number(rawW.contract?.weeksLeft || 24) || 24)
     },
     askingPay: Math.max(10000, Number(rawW.askingPay || rawW.Pay || 250000) || 250000),
@@ -1828,6 +1859,7 @@ function applyImportedDatabase(db, labelName) {
     if (p.name) nextState.promotion.name = p.name;
     if (p.abbr) nextState.promotion.abbr = p.abbr;
     if (p.pic) nextState.promotion.pic = p.pic;
+    if (Array.isArray(p.brands)) nextState.promotion.brands = p.brands;
     if (Number.isFinite(p.reputation)) nextState.promotion.reputation = p.reputation;
     if (Number.isFinite(p.balance) && p.balance > 0) nextState.promotion.balance = Math.round(p.balance);
     if (p.broadcasterId && nextState.broadcasters.some(b => b.id === p.broadcasterId)) nextState.promotion.broadcasterId = p.broadcasterId;
@@ -1858,6 +1890,7 @@ function applyImportedDatabase(db, labelName) {
         image: "",
         pic: t.pic || "",
         tag: isTag,
+        brand: t.brand || "",
         holder2Id: isTag && holder2 ? holder2.id : "",
         prestige: Math.max(10, Math.min(100, Number(t.prestige || t.Prestige || 75) || 75)),
         holderId: holder ? holder.id : "",
@@ -1871,13 +1904,19 @@ function applyImportedDatabase(db, labelName) {
       id: crypto.randomUUID(),
       name: String(tm.name || tm.Name || "Team").trim(),
       members: Array.isArray(tm.members) ? tm.members : String(tm.members || tm.Members || "").split("|").map(s => s.trim()).filter(Boolean),
-      type: String(tm.type || "Tag")
+      type: String(tm.type || "Tag"),
+      exp: Number(tm.exp) || 0
     }));
   }
 
   if (Array.isArray(db.recurringShows) && db.recurringShows.length) {
-    nextState.recurringShows = db.recurringShows.map(r => ({ id: crypto.randomUUID(), name: r.name, type: r.type || "TV", intervalDays: r.intervalDays || 7, nextDate: r.nextDate || nextState.currentDate, venue: r.venue || "Arène", capacity: r.capacity || 3000, ticketPrice: r.ticketPrice || 30, pic: r.pic || "" }));
+    nextState.recurringShows = db.recurringShows.map(r => ({ id: crypto.randomUUID(), name: r.name, type: r.type || "TV", intervalDays: r.intervalDays || 7, nextDate: r.nextDate || nextState.currentDate, venue: r.venue || "Arène", capacity: r.capacity || 3000, ticketPrice: r.ticketPrice || 30, pic: r.pic || "", brand: r.brand || "", importance: r.importance || "" }));
   }
+  nextState.relations = [];
+  (db.relations || []).forEach(r => {
+    const A = nextState.wrestlers.find(w => w.ringName === r.a), B = nextState.wrestlers.find(w => w.ringName === r.b);
+    if (A && B) nextState.relations.push({ a: A.id, b: B.id, v: r.v, tag: r.tag || "" });
+  });
   const rawRivalries = db.starterRivalries || [];
   rawRivalries.forEach(sr => {
     const w1 = nextState.wrestlers.find(w => w.ringName === sr.w1Name), w2 = nextState.wrestlers.find(w => w.ringName === sr.w2Name);

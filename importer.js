@@ -13,7 +13,7 @@
   // ----------------------------------------------------------- LECTURE
   const MAX_ROWS = 30000;
   const TEW9_CORE = ["tblWorker", "tblWorkerSkill", "tblWorkerOver", "tblFed", "tblContract", "tblBelt", "tblInfo"];
-  const TEW9_EXTRA = ["tblTV", "tblCard", "tblBroadcaster", "tblBroadcasterSlot", "tblStoryline", "tblStorylineInvolved", "tblTeam", "tblStable"];
+  const TEW9_EXTRA = ["tblFedBrand", "tblTV", "tblCard", "tblBroadcaster", "tblBroadcasterSlot", "tblStoryline", "tblStorylineInvolved", "tblTeam", "tblStable"];
   const TEW9_TABLES = TEW9_CORE.concat(TEW9_EXTRA);
 
   function sniff(buffer) {
@@ -411,6 +411,7 @@
       else if (!elsewhere.has(c.WorkerUID)) elsewhere.set(c.WorkerUID, fedAbbr.get(c.FedUID) || "");
     });
 
+    const brandNames = new Map((T.tblFedBrand ? T.tblFedBrand.rows : []).filter(b => String(b.FedUID) === String(cfg.fedId)).map(b => [num(b.Brand), String(b.Name)]));
     const top = (arr, n) => arr.filter(Number.isFinite).sort((a, b) => b - a).slice(0, n);
     const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
     const c100 = v => clamp(Math.round(v), 1, 99);
@@ -445,6 +446,7 @@
       rec.askingPay = Eng ? Eng.contractAsk(rec, 26) : 250000;
       rec._uid = w.UID;
       rec.pic = w.Picture ? String(w.Picture) : "";
+      rec.brand = ct && brandNames.get(num(ct.Brand)) || "";
       rec.fed = elsewhere.get(w.UID) || (ct ? "" : "Libre");
       rec._days = ct ? num(ct.Daysleft) : NaN;
       return rec;
@@ -489,7 +491,7 @@
       .sort((a, b) => (num(b.Prestige) || 0) - (num(a.Prestige) || 0)).slice(0, 14).map(b => {
         const tag = num(b.Style) === 2 || num(b.Holder2) > 0;
         const hs = [nameOfUid.get(b.Holder1), tag ? nameOfUid.get(b.Holder2) : null].filter(Boolean);
-        return { name: String(b.Name).trim(), prestige: clamp(num(b.Prestige) || 70, 10, 100), holderName: hs[0] || "", holder2Name: hs[1] || "", pic: b.Picture ? String(b.Picture) : "", tag };
+        return { name: String(b.Name).trim(), prestige: clamp(num(b.Prestige) || 70, 10, 100), holderName: hs[0] || "", holder2Name: hs[1] || "", pic: b.Picture ? String(b.Picture) : "", tag, brand: brandNames.get(num(b.Brand)) || "" };
       });
 
     // --- Calendrier : weeklies (tblTV) et PPV (tblCard)
@@ -503,7 +505,7 @@
       let next = null;
       if (start) { const wd = (num(t.Showday) || 1) % 7; next = new Date(start); while (next.getUTCDay() !== wd) next = new Date(+next + DAY); }
       const small = yes(t.B_Show);
-      recurring.push({ name: String(t.Name).trim(), type: "TV", intervalDays: 7, nextDate: next ? toISO(next) : "", venue: small ? "Studio / petite salle" : "Grande arène", capacity: Math.round((1500 + fsz * 220) * (small ? 0.5 : 1)), ticketPrice: Math.round((20 + fsz * 0.5) * (small ? 0.7 : 1)), pic: t.Logo ? String(t.Logo) : "", brand: small ? "B" : "A" });
+      recurring.push({ name: String(t.Name).trim(), type: "TV", intervalDays: 7, nextDate: next ? toISO(next) : "", venue: small ? "Studio / petite salle" : "Grande arène", capacity: Math.round((1500 + fsz * 220) * (small ? 0.5 : 1)), ticketPrice: Math.round((20 + fsz * 0.5) * (small ? 0.7 : 1)), pic: t.Logo ? String(t.Logo) : "", brand: brandNames.get(num(t.Brand)) || "", importance: small ? "Unimportant" : "Normal" });
     });
     (T.tblCard ? T.tblCard.rows : []).filter(c => String(c.Fed) === String(cfg.fedId) && !yes(c.Dormant) && String(c.Name || "").trim()).forEach(c => {
       let d = parseD(c.NextEventDate);
@@ -557,7 +559,7 @@
     });
 
     const payroll = starterRoster.reduce((a, w) => a + (w.contract ? w.contract.pay : 0), 0);
-    const promotion = { name: String(fedRow.Name || (mine && mine.name) || "").trim(), abbr: String(fedRow.Initials || "").trim().slice(0, 6).toUpperCase(), reputation: prestige, balance: Math.max((num(fedRow.Money) || 0) * 100, payroll * 12), broadcasterId, pic: fedRow.Logo ? String(fedRow.Logo) : "" };
+    const promotion = { brands: [...brandNames.entries()].map(([k, n]) => ({ id: String(k), name: n, pic: "" })), name: String(fedRow.Name || (mine && mine.name) || "").trim(), abbr: String(fedRow.Initials || "").trim().slice(0, 6).toUpperCase(), reputation: prestige, balance: Math.max((num(fedRow.Money) || 0) * 100, payroll * 12), broadcasterId, pic: fedRow.Logo ? String(fedRow.Logo) : "" };
     const sponsorPool = ["Volt Energy", "IronGrip Gear", "Nova Télécom", "Arena Burger", "Titan Fitness", "Pixel Games", "Aurora Hôtels", "Crimson Auto", "Apex Motors", "Blue Harbor Bank", "Redline Cola", "Summit Outdoor", "Neon Sneakers", "Pioneer Airlines", "Delta Pizza", "Granite Insurance", "Orbit Mobile", "Falcon Beer", "Lion Gym", "Zenith Watches"];
 
     return {
@@ -571,12 +573,209 @@
     };
   }
 
+
+  // ====================================================== PRO WRESTLING SIM (.db SQLite natif)
+  const isPWS = db => ["workers", "contracts", "promotions", "titles"].every(t => db.tables[t]) && db.tables.workers.columns.includes("wrestlingSkill");
+  const decodePic = p => { try { return decodeURIComponent(String(p || "")); } catch { return String(p || ""); } };
+  const pwsElig = w => (w.type === "Wrestler" || w.type === "Occasional Wrestler") && w.status !== "Retired" && String(w.style) !== "Non-Wrestler";
+
+  function pwsPromotions(db) {
+    const count = {};
+    const wk = new Map(db.tables.workers.rows.map(w => [w.workerID, w]));
+    db.tables.contracts.rows.forEach(c => { const w = wk.get(c.workerID); if (w && pwsElig(w) && !c.expired) count[c.promotionID] = (count[c.promotionID] || 0) + 1; });
+    return db.tables.promotions.rows.map(p => ({ id: p.promotionID, name: String(p.fullName), abbr: String(p.shortName || ""), prestige: num(p.prestige), status: p.status, count: count[p.promotionID] || 0 }))
+      .filter(p => p.count > 0).sort((a, b) => b.prestige - a.prestige);
+  }
+
+  const PWS_STYLE = { Traditional: "Technicien", "High Flyer": "High-flyer", Technical: "Technicien", Brawler: "Brawler", Entertainer: "Polyvalent", Powerhouse: "Powerhouse", "Mixed Martial Arts": "Brawler", "Lucha Libre": "High-flyer", Hardcore: "Brawler", "Strong Style": "Brawler", Striker: "Brawler" };
+  const PWS_PUSH = { "Main Event": 78, "Upper Midcard": 64, Midcard: 52, "Lower Midcard": 42, "Enhancement Talent": 28 };
+  const PWS_TRAITS = { selfish: "Égoïste", partyAnimal: "Fêtard", angry: "Colérique", narcissist: "Narcissique", anxious: "Anxieux", respectful: "Respectueux", sociable: "Sociable", prankster: "Farceur", outspoken: "Franc-parler", explosive: "Explosif", loner: "Solitaire", teacher: "Mentor", leader: "Leader", lifer: "Passionné", injuryProne: "Fragile", tagExpert: "Expert tag", greatSeller: "Grand vendeur", badSeller: "Mauvais vendeur", oldSchool: "Old school", quickLearner: "Apprend vite", slowDecliner: "Déclin lent", fastDecliner: "Déclin rapide", deathmatch: "Deathmatch", lovesHardcore: "Aime le hardcore", lovesComedy: "Aime la comédie" };
+
+  function nthWeekday(year, month, nth, wd) { // wd 0=dim
+    const first = new Date(Date.UTC(year, month - 1, 1));
+    const delta = (wd - first.getUTCDay() + 7) % 7;
+    const d = new Date(Date.UTC(year, month - 1, 1 + delta + (Math.max(1, nth) - 1) * 7));
+    if (d.getUTCMonth() !== month - 1) d.setUTCDate(d.getUTCDate() - 7);
+    return d;
+  }
+
+  /** cfg : { promoId, rosterSize, maxTotal, gender, name } */
+  function buildPWS(db, cfg) {
+    const Eng = getEngine();
+    const T = db.tables;
+    const gw = T.gameworld && T.gameworld.rows[0];
+    const startDate = cfg.startDate || (gw && gw.currentDate ? String(gw.currentDate).slice(0, 10) : null) || (gw && gw.startDate ? String(gw.startDate).slice(0, 10) : null);
+    const start = startDate ? new Date(startDate + "T00:00:00Z") : new Date();
+    const refYear = start.getUTCFullYear();
+    const promos = new Map(T.promotions.rows.map(p => [p.promotionID, p]));
+    const me = promos.get(+cfg.promoId) || promos.get(cfg.promoId);
+    if (!me) throw new Error("Promotion introuvable.");
+    const myId = me.promotionID;
+    const brandRows = (T.brands ? T.brands.rows : []).filter(b => b.promotionID === myId);
+    const brandName = new Map(brandRows.map(b => [b.brandID, String(b.brandName)]));
+    const wk = new Map(T.workers.rows.map(w => [w.workerID, w]));
+    const contractsBy = new Map(); const elsewhere = new Map();
+    const promoAbbr = new Map(T.promotions.rows.map(p => [p.promotionID, String(p.shortName || "").slice(0, 8)]));
+    const myContractByWorker = new Map();
+    T.contracts.rows.forEach(c => {
+      if (yes(c.expired)) return;
+      if (c.promotionID === myId) { myContractByWorker.set(c.workerID, c); contractsBy.set(c.contractID, c); }
+      else if (!elsewhere.has(c.workerID)) elsewhere.set(c.workerID, promoAbbr.get(c.promotionID) || "");
+    });
+    const gOk = w => cfg.gender === "male" ? w.gender === "Male" : cfg.gender === "female" ? w.gender === "Female" : true;
+    const c100 = v => clamp(Math.round(v), 1, 99);
+    const n0 = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    const pops = w => [w.northAmericaPop, w.southAmericaPop, w.asiaPop, w.oceaniaPop, w.africaPop, w.europePop].map(n0);
+    const dayMs = 86400000;
+
+    const make = w => {
+      const ct = myContractByWorker.get(w.workerID);
+      const ps = pops(w); const pmax = Math.max(...ps), pavg = ps.reduce((a, b) => a + b, 0) / ps.length;
+      const b = w.birthDate ? new Date(w.birthDate) : null;
+      const age = b && !isNaN(b) && b.getUTCFullYear() > 1900 ? clamp(refYear - b.getUTCFullYear(), 16, 80) : 28;
+      const ent = n0(w.entertainment), star = n0(w.starPower), sex = n0(w.sexAppeal);
+      const rec = {
+        ringName: String((ct && ct.contractName) || w.name || "").trim(), realName: String(w.name || "").trim(),
+        gimmick: ct && ct.gimmick ? String(ct.gimmick) : "", finisher: "Finisher", age,
+        alignment: ct && ct.role === "Heel" ? "Heel" : "Face",
+        style: PWS_STYLE[w.style] || "Polyvalent", role: "Wrestler",
+        inRing: c100(n0(w.wrestlingSkill) * 0.9 + n0(w.safety) * 0.1), psychology: c100(n0(w.psychology) || n0(w.wrestlingSkill) * 0.85),
+        charisma: c100(ent * 0.45 + star * 0.35 + sex * 0.2), mic: c100(ent * 0.8 + star * 0.2), stamina: c100(n0(w.stamina) || 65),
+        popularity: c100(pmax * 0.6 + pavg * 0.4), morale: 80, gender: w.gender === "Female" ? "F" : "M"
+      };
+      rec.momentum = ct && PWS_PUSH[ct.push] ? PWS_PUSH[ct.push] : 50;
+      rec.push = ct ? String(ct.push || "") : "";
+      rec.brand = ct && brandName.has(ct.brand) ? brandName.get(ct.brand) : "";
+      rec.traits = Object.keys(PWS_TRAITS).filter(k => yes(w[k])).map(k => PWS_TRAITS[k]).slice(0, 6);
+      rec.askingPay = Eng ? Eng.contractAsk(rec, 26) : 250000;
+      rec.pic = decodePic(w.picture);
+      rec.fed = elsewhere.get(w.workerID) || (ct ? "" : "Libre");
+      rec._uid = w.workerID; rec._ct = ct || null;
+      return rec;
+    };
+    const all = T.workers.rows.filter(w => pwsElig(w) && gOk(w)).map(make).filter(r => r.ringName);
+    if (!all.length) throw new Error("Aucun catcheur lisible dans cette base.");
+    const ovr = r => (Eng ? Eng.ovr(r) : (r.inRing + r.charisma) / 2);
+    const ranked = all.slice().sort((a, b) => ovr(b) - ovr(a));
+    const members = ranked.filter(w => w._ct);
+    const size = Math.max(4, cfg.rosterSize || 24);
+    const roster = members.slice(0, size);
+    const rosterIds = new Set(roster.map(w => w._uid));
+    const nameOf = new Map(roster.map(w => [w._uid, w.ringName]));
+    const strip = w => { const o = { ...w }; delete o._uid; delete o._ct; return o; };
+    const startMs = +start;
+    const starterRoster = roster.map(w => {
+      const o = strip(w), ct = w._ct;
+      const exp = ct.expiryDate ? new Date(ct.expiryDate) : null;
+      const weeks = exp && !isNaN(exp) ? clamp(Math.round((+exp - startMs) / (7 * dayMs)), 4, 260) : 52;
+      const ppa = String(ct.contractType).toUpperCase() === "PPA";
+      const weekly = Math.round(n0(ct.wagePerMonth) * 100 / 4.33 / 100) * 100;
+      o.contract = ppa ? { type: "ppa", pay: Math.max(5000, Math.round(n0(ct.wagePerAppearance) * 100)), weeksLeft: weeks } : { type: "exclusive", pay: Math.max(20000, weekly), weeksLeft: weeks };
+      o.askingPay = Math.max(o.askingPay || 0, o.contract.pay);
+      return o;
+    });
+    // Road agents : personnel avec un fort score d'agent
+    const staffAgents = T.contracts.rows.filter(c => c.promotionID === myId && !yes(c.expired) && /Staff|Personality/.test(String(c.push)) && wk.get(c.workerID) && n0(wk.get(c.workerID).agent) >= 60)
+      .map(c => ({ c, w: wk.get(c.workerID) })).sort((a, b) => n0(b.w.agent) - n0(a.w.agent)).slice(0, 3);
+    staffAgents.forEach(({ c, w }) => {
+      const r = { ringName: String(c.contractName || w.name), realName: String(w.name), gimmick: "", finisher: "", age: 50, alignment: "Face", style: "Polyvalent", role: "Road Agent", inRing: 40, psychology: c100(n0(w.agent)), charisma: 50, mic: 50, stamina: 40, popularity: 20, morale: 80, brand: "", pic: decodePic(w.picture), askingPay: 100000 };
+      r.contract = { type: "exclusive", pay: Math.round(n0(c.wagePerMonth) * 100 / 4.33 / 100) * 100 || 100000, weeksLeft: 104 };
+      starterRoster.push(r);
+    });
+    const freeAgents = ranked.filter(w => !rosterIds.has(w._uid)).slice(0, Math.max(0, (cfg.maxTotal || 300) - roster.length)).map(strip);
+
+    // --- marques
+    const brands = brandRows.map(b => ({ id: String(b.brandID), name: String(b.brandName), pic: decodePic(b.brandLogo), importance: String(b.importance || "") }));
+
+    // --- titres
+    const titles = T.titles.rows.filter(t => t.promotionID === myId && !yes(t.inactive) && !/battle royal|memorial|rumble|money in the bank|king of the ring/i.test(String(t.name)))
+      .sort((a, b) => n0(b.prestige) - n0(a.prestige)).slice(0, 14).map(t => {
+        const tag = String(t.type) === "Tag";
+        const hs = [t.currentChampion, tag ? t.currentChampion2 : null].map(id => nameOf.get(Number(id))).filter(Boolean);
+        return { name: String(t.name).trim(), prestige: clamp(Math.round(n0(t.prestige) || 50), 10, 100), holderName: hs[0] || "", holder2Name: hs[1] || "", pic: decodePic(t.titleImage), tag, brand: brandName.get(Number(t.brand)) || "" };
+      });
+
+    // --- shows (events)
+    const evRows = (T.events ? T.events.rows : []).filter(e => e.promotionID === myId && !yes(e.inactive));
+    const wdKeys = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    const fsz = clamp(n0(me.prestige), 5, 98);
+    const IMP = { Unimportant: 0.4, Normal: 1, High: 1.25, Huge: 1.6 };
+    const recurring = [];
+    evRows.forEach(e => {
+      const wd = wdKeys.findIndex(k => yes(e[k])); const wdi = wd < 0 ? 0 : wd;
+      const imp = IMP[e.importance] || 1;
+      const base = { name: String(e.eventName).trim(), pic: decodePic(e.logo), brand: brandName.get(Number(e.brand)) || "", importance: String(e.importance || ""), minutes: n0(e.eventLength) };
+      const rt = String(e.recurrenceType);
+      if (rt === "Weekly") {
+        let d = new Date(start); while (d.getUTCDay() !== wdi) d = new Date(+d + dayMs);
+        recurring.push({ ...base, type: "TV", intervalDays: 7, nextDate: d.toISOString().slice(0, 10), venue: imp < 1 ? "Studio" : "Grande arène", capacity: Math.round((1500 + fsz * 220) * imp), ticketPrice: Math.round((20 + fsz * 0.5) * Math.min(1, imp)) });
+      } else if (rt === "Annual" || rt === "Monthly") {
+        const m = clamp(num(e.recurrenceMonth) || 1, 1, 12), wkn = clamp(num(e.recurrenceWeek) || 1, 1, 5);
+        if (rt === "Monthly") {
+          let d = nthWeekday(start.getUTCFullYear(), start.getUTCMonth() + 1, wkn, wdi); if (+d < +start) d = nthWeekday(start.getUTCFullYear() + (start.getUTCMonth() === 11 ? 1 : 0), ((start.getUTCMonth() + 1) % 12) + 1, wkn, wdi);
+          recurring.push({ ...base, type: "PPV", intervalDays: 28, nextDate: d.toISOString().slice(0, 10), venue: "Arène", capacity: Math.round((1500 + fsz * 220) * 1.2), ticketPrice: Math.round(25 + fsz) });
+          return;
+        }
+        let y = start.getUTCFullYear(); let d = nthWeekday(y, m, wkn, wdi); if (+d < +start) d = nthWeekday(y + 1, m, wkn, wdi);
+        recurring.push({ ...base, type: "PPV", intervalDays: 364, nextDate: d.toISOString().slice(0, 10), venue: "Méga-arène", capacity: Math.round((1500 + fsz * 220) * 1.4 * (imp >= 1.5 ? 1.2 : 1)), ticketPrice: Math.round(25 + fsz * 1.1 + (imp - 1) * 40) });
+      }
+    });
+
+    // --- diffuseurs (networkDeals)
+    const nets = new Map((T.networks ? T.networks.rows : []).map(n => [n.networkID, n]));
+    const broadcasters = [{ id: "yt", name: "PWS Network / YouTube", minRep: 0, weeklyPay: 200000, reach: 1.0 }];
+    const deals = (T.networkDeals ? T.networkDeals.rows : []).filter(d => d.promotionID === myId && yes(d.status));
+    const seen = new Set(); let broadcasterId = "yt", bestIncome = -1;
+    const mainEv = evRows.filter(e => String(e.recurrenceType) === "Weekly").sort((a, b) => (IMP[b.importance] || 1) - (IMP[a.importance] || 1) || n0(b.eventLength) - n0(a.eventLength))[0];
+    deals.forEach(d => {
+      const n = nets.get(d.networkID); if (!n || seen.has(d.networkID)) return; seen.add(d.networkID);
+      const sz = n0(n.size) || 1;
+      const income = Math.max(n0(d.incomePerShow), sz * 40000) * 100;
+      const bc = { id: "pws_n" + n.networkID, name: String(n.name), minRep: clamp(Math.round((sz - 1) * 18), 0, Math.max(0, n0(me.prestige) - 5)), weeklyPay: Math.round(income / 10000) * 10000, reach: +(0.9 + sz * 0.3).toFixed(2), pic: decodePic(n.logo) };
+      broadcasters.push(bc);
+      if (mainEv && d.eventID === mainEv.eventID && income > bestIncome) { bestIncome = income; broadcasterId = bc.id; }
+    });
+
+    // --- rivalités (relations négatives), relations, équipes, clans
+    const rels = (T.relationships ? T.relationships.rows : []).filter(r => nameOf.has(r.worker1) && nameOf.has(r.worker2) && r.worker1 !== r.worker2);
+    const relations = rels.filter(r => Math.abs(n0(r.relationship)) >= 40 || yes(r.isMarried) || yes(r.isRelative) || yes(r.isMentor)).slice(0, 400)
+      .map(r => ({ a: nameOf.get(r.worker1), b: nameOf.get(r.worker2), v: Math.round(n0(r.relationship)), tag: yes(r.isMarried) ? "Mariés" : yes(r.isRelative) ? "Famille" : yes(r.isMentor) ? "Mentor" : yes(r.isInRelationship) ? "Couple" : "" }));
+    const rivalries = rels.filter(r => n0(r.relationship) <= -60).sort((a, b) => n0(a.relationship) - n0(b.relationship)).slice(0, 6)
+      .map(r => ({ w1Name: nameOf.get(r.worker1), w2Name: nameOf.get(r.worker2), heat: clamp(Math.round(45 - n0(r.relationship) * 0.4), 30, 85), titleName: "" }));
+    const teams = [];
+    const promoTag = new Map((T.promotiontagteams ? T.promotiontagteams.rows : []).filter(t => t.promotionID === myId).map(t => [t.tagID, String(t.tagName)]));
+    (T.tagteams ? T.tagteams.rows : []).forEach(t => {
+      if (!nameOf.has(t.worker1) || !nameOf.has(t.worker2)) return;
+      teams.push({ name: promoTag.get(t.tagID) || String(t.defaultName || `${nameOf.get(t.worker1)} & ${nameOf.get(t.worker2)}`), members: [nameOf.get(t.worker1), nameOf.get(t.worker2)], type: "Tag", exp: Math.round(n0(t.tagExperience)) });
+    });
+    const stableMembers = new Map();
+    (T.stableworkers ? T.stableworkers.rows : []).forEach(sw => { const c = contractsBy.get(sw.contractID); if (!c) return; const nm = nameOf.get(c.workerID); if (nm) (stableMembers.get(sw.stableID) || stableMembers.set(sw.stableID, []).get(sw.stableID)).push(nm); });
+    (T.stables ? T.stables.rows : []).filter(s => s.promotionID === myId).forEach(s => {
+      const m = stableMembers.get(s.stableID) || [];
+      if (m.length >= 2) teams.push({ name: String(s.stableName), members: m, type: "Stable" });
+    });
+
+    const rivals = [...promos.values()].filter(p => p.promotionID !== myId && p.status === "Active").sort((a, b) => n0(b.prestige) - n0(a.prestige)).slice(0, 8)
+      .map(p => ({ id: "pws_" + p.promotionID, name: String(p.fullName), abbr: String(p.shortName || p.fullName).slice(0, 5).toUpperCase(), reputation: clamp(Math.round(n0(p.prestige)), 5, 98), style: String(p.style || "Mixte"), pic: decodePic(p.logo) }));
+    const payroll = starterRoster.reduce((a, w) => a + (w.contract ? w.contract.pay : 0), 0);
+    const promotion = { name: String(me.fullName), abbr: String(me.shortName || "").slice(0, 6).toUpperCase(), reputation: clamp(Math.round(n0(me.prestige)), 5, 98), balance: Math.max(n0(me.money) * 100, payroll * 20), broadcasterId, pic: decodePic(me.logo), brands };
+    const sponsorPool = ["Volt Energy", "IronGrip Gear", "Nova Télécom", "Arena Burger", "Titan Fitness", "Pixel Games", "Aurora Hôtels", "Crimson Auto", "Apex Motors", "Blue Harbor Bank", "Redline Cola", "Summit Outdoor", "Neon Sneakers", "Pioneer Airlines", "Delta Pizza", "Granite Insurance", "Orbit Mobile", "Falcon Beer", "Lion Gym", "Zenith Watches"];
+    return {
+      db: {
+        meta: { name: cfg.name || `PWS — ${me.fullName}`, author: "Import PWS", description: String((gw && gw.worldName) || "Pro Wrestling Sim") },
+        startDate, promotion, recurringShows: recurring, broadcasters, sponsorPool, relations,
+        rivalPromotions: rivals, starterRoster, freeAgents, starterTitles: titles, starterRivalries: rivalries, starterTeams: teams
+      },
+      report: { workers: all.length, roster: starterRoster.length, freeAgents: freeAgents.length, rivals: rivals.length, titles: titles.length, shows: recurring.length, broadcasters: broadcasters.length - 1, rivalries: rivalries.length, teams: teams.length, brands: brands.length, relations: relations.length, warnings: [], fed: String(me.fullName), startDate }
+    };
+  }
+
   /** Résumé du schéma (noms de tables/colonnes seulement, sans données) pour diagnostic. */
   function schemaSummary(db) {
     return Object.entries(db.tables).map(([n, t]) => `${n} (${t.rows.length} lignes): ${t.columns.join(", ")}`).join("\n");
   }
 
-  const api = { isTEW, tewFeds, tewStartDate, buildTEW, sniff, readDatabase, guessTables, detectWorkerMapping, convertWorkers, convertCompanies, convertTitles, buildDatabase, schemaSummary, tablesFromJSON, tablesFromCSV, norm };
+  const api = { isPWS, pwsPromotions, buildPWS, isTEW, tewFeds, tewStartDate, buildTEW, sniff, readDatabase, guessTables, detectWorkerMapping, convertWorkers, convertCompanies, convertTitles, buildDatabase, schemaSummary, tablesFromJSON, tablesFromCSV, norm };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PWSImporter = api;
 })(typeof window !== "undefined" ? window : globalThis);

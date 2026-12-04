@@ -275,7 +275,22 @@ function renderStorylines() {
 }
 
 // -------------------------------------------------------- BOOKING : ANALYSE
+function renderBrandBar(show) {
+  const anchor = document.getElementById("bookingCardList");
+  if (!anchor) return;
+  let bar = document.getElementById("brandBar");
+  if (!bar) { bar = document.createElement("div"); bar.id = "brandBar"; bar.className = "panel"; anchor.before(bar); }
+  const b = showBrand(show);
+  if (!b) { bar.classList.add("hidden"); return; }
+  bar.classList.remove("hidden");
+  const n = eligibleFor(show, false).length;
+  bar.innerHTML = `<div class="summary-line"><span>Marque du show : <strong>${escapeHTML(b)}</strong> · ${n} talents réservables</span></div>
+    <label class="check-row" style="margin-top:6px"><input type="checkbox" id="allBrandsChk" ${state.ui.allBrands ? "checked" : ""}> Autoriser les talents des autres marques</label>`;
+  document.getElementById("allBrandsChk").onchange = e => { state.ui.allBrands = e.target.checked; save(); };
+}
+
 function renderBookingExtras(show) {
+  renderBrandBar(show);
   let box = document.getElementById("bookingInsights");
   const anchor = document.getElementById("bookingCardList");
   if (!anchor) return;
@@ -413,6 +428,10 @@ function renderMgmtExtras() {
       <label class="file-label">Choisir un fichier<input type="file" id="importerFile"></label>
     </div>
 
+    ${brandList().length ? `<div class="panel"><h3>Marques</h3>
+      ${brandList().map(b => { const n = state.wrestlers.filter(w => w.brand === b.name).length; return `<div class="summary-line"><span>${escapeHTML(b.name)}</span><strong>${n} talents</strong></div>`; }).join("")}
+      <div class="summary-line"><span>Sans marque</span><strong>${state.wrestlers.filter(w => !w.brand && w.role === "Wrestler").length}</strong></div>
+      <button class="secondary-btn full" id="draftBtn" type="button" style="margin-top:8px">🎲 Lancer le Draft (répartir les talents)</button></div>` : ""}
     <div class="panel">
       <h3>Pack graphique (photos)</h3>
       <p class="muted">Importe les photos des catcheurs : un fichier <strong>.zip</strong> (le dossier d'images de ton pack TEW/PWS, par exemple « IABA_04 ») ou des images. Elles sont associées par nom de fichier (« Triple H.gif » → Triple H).</p>
@@ -461,6 +480,16 @@ function renderMgmtExtras() {
         </div>`).join("") : `<div class="empty-card">Aucun contrat à gérer.</div>`}
     </div>`;
 
+  const draft = document.getElementById("draftBtn");
+  if (draft) draft.onclick = () => {
+    if (!confirm("Relancer un Draft ? Les talents seront répartis entre les marques (les champions restent sur leur marque).")) return;
+    const bs = brandList().map(b => b.name);
+    const champs = new Set(state.titles.flatMap(t => titleHolderIds(t)));
+    const pool = state.wrestlers.filter(w => w.role === "Wrestler" && !champs.has(w.id)).sort((p, q) => overallOf(q) - overallOf(p));
+    pool.forEach((w, i) => { const r = i % (bs.length * 2); w.brand = bs[r < bs.length ? r : bs.length * 2 - 1 - r]; });
+    pushNews(`🎲 Draft : ${pool.length} talents répartis entre ${bs.join(", ")}.`);
+    save();
+  };
   if (typeof bindPicsUI === "function") bindPicsUI();
   const imp = document.getElementById("importerFile");
   if (imp) imp.onchange = e => { if (e.target.files[0] && typeof openImporter === "function") openImporter(e.target.files[0]); e.target.value = ""; };
