@@ -134,7 +134,7 @@ function renderImporter() {
       ${single("ringName", "Nom de ring")}${single("realName", "Nom réel")}${single("age", "Âge")}${single("birth", "Date de naissance")}
       ${single("alignment", "Face / Heel")}${single("style", "Style")}${single("finisher", "Finisher")}${single("status", "Statut (retraités ignorés)")}${single("id", "Identifiant")}
       ${multi("inRing", "Compétences in-ring (moyenne des 3 meilleures)")}${multi("psychology", "Psychologie")}${multi("charisma", "Charisme")}${multi("mic", "Micro")}${multi("stamina", "Endurance")}${multi("popularity", "Popularité (meilleure valeur)")}
-      <div class="two-col"><label>Taille du roster<input id="impRoster" type="number" min="4" max="40" value="${cfg.rosterSize}"></label><label>Agents libres max<input id="impMax" type="number" min="20" max="600" value="${cfg.maxTotal}"></label></div>
+      <div class="two-col"><label>Taille du roster<input id="impRoster" type="number" min="4" max="200" value="${cfg.rosterSize}"></label><label>Agents libres max<input id="impMax" type="number" min="20" max="600" value="${cfg.maxTotal}"></label></div>
     </details>
     <div class="rp-card" style="margin-top:12px"><h3>Aperçu</h3>${warn}${preview}<pre id="impSchemaBox" class="imp-schema hidden"></pre></div>`;
 
@@ -190,7 +190,7 @@ function renderTEW() {
         <select id="tewMax"><option value="5000" ${cfg.maxTotal === 5000 ? "selected" : ""}>Tout le monde (${res ? res.report.workers : ""} talents)</option><option value="1000" ${cfg.maxTotal === 1000 ? "selected" : ""}>1000 meilleurs</option><option value="300" ${cfg.maxTotal === 300 ? "selected" : ""}>300 meilleurs</option></select>
       </label>
       <label>Taille du roster
-        <select id="tewRoster">${[16, 24, 32, 40].map(n => `<option value="${n}" ${n === cfg.rosterSize ? "selected" : ""}>${n} talents</option>`).join("")}</select>
+        <select id="tewRoster">${[16, 24, 32, 40, 60, 100, 200].map(n => `<option value="${n}" ${n === cfg.rosterSize ? "selected" : ""}>${n} talents</option>`).join("")}</select>
       </label>
     </div>
     <div class="rp-card" style="margin-top:12px"><h3>Aperçu</h3>
