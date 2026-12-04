@@ -12,6 +12,7 @@
 
   // ----------------------------------------------------------- LECTURE
   const MAX_ROWS = 30000;
+  const TEW9_TABLES = ["tblWorker", "tblWorkerSkill", "tblWorkerOver", "tblFed", "tblContract", "tblBelt", "tblInfo"];
 
   function sniff(buffer) {
     const u = new Uint8Array(buffer.slice ? buffer.slice(0, 32) : buffer);
@@ -68,7 +69,9 @@
           : "Fichier Access illisible : " + (e && e.message));
       }
       const tables = {};
-      reader.getTableNames().forEach(n => {
+      const all = reader.getTableNames();
+      const wanted = TEW9_TABLES.every(t => all.includes(t)) ? TEW9_TABLES.filter(t => all.includes(t)) : all;
+      wanted.forEach(n => {
         const t = reader.getTable(n);
         tables[n] = { columns: t.getColumnNames(), rows: t.getData().slice(0, MAX_ROWS) };
       });
@@ -118,9 +121,11 @@
     ["ringName", "realName", "age", "birth", "alignment", "style", "finisher", "gimmick", "status", "id"].forEach(k => (m[k] = findCol(columns, FIELD_CANDIDATES[k]) || ""));
     // Éviter que realName = ringName
     if (m.realName && m.realName === m.ringName) m.realName = "";
-    m.inRing = columns.filter(c => INRING.includes(norm(c)));
+    const PRE = ["brawl", "puro", "hardc", "matw", "chain", "subm", "aerial", "flash", "basic", "technic", "highfl", "grappl", "strike"];
+    m.inRing = columns.filter(c => INRING.includes(norm(c)) || PRE.some(p => norm(c).startsWith(p)));
     Object.entries(STAT_CANDIDATES).forEach(([k, cands]) => {
-      const hits = columns.filter(c => cands.includes(norm(c)));
+      const PREF = { psychology: "psych", charisma: "charis", mic: "mic", stamina: "stam" }[k];
+      const hits = columns.filter(c => cands.includes(norm(c))).concat(columns.filter(c => norm(c).startsWith(PREF) && !cands.includes(norm(c))));
       m[k] = hits.length ? [hits[0]] : [];
     });
     m.popularity = columns.filter(c => /^pop(ularity)?($|[^a-z])/i.test(String(c)) || ["popularity", "overness", "pop"].includes(norm(c)) || /^popularity/i.test(norm(c)));
@@ -135,7 +140,16 @@
       return top;
     };
     const rowsBonus = t => Math.min(t.rows.length / 100, 5);
-    return {
+    const workerFallback = () => {
+      let top = null, tr = 0;
+      names.forEach(n => {
+        const t = db.tables[n]; const r0 = t.rows[0]; if (!r0) return;
+        const numeric = t.columns.filter(c => Number.isFinite(Number(r0[c])) && r0[c] !== "" && r0[c] !== null).length;
+        if (numeric >= 8 && t.rows.length > tr) { tr = t.rows.length; top = n; }
+      });
+      return top;
+    };
+    const guess = {
       worker: best((n, t) => {
         const k = norm(n); let s = 0;
         if (/worker|wrestler|talent|roster/.test(k)) s += 10;
@@ -167,6 +181,8 @@
         return w && c ? 10 + rowsBonus(t) : 0;
       })
     };
+    if (!guess.worker) guess.worker = workerFallback();
+    return guess;
   }
 
   // ------------------------------------------------------- CONVERSION
@@ -332,7 +348,7 @@
       return o;
     });
     // Un Road Agent au moins : le meilleur en psychologie parmi les plus âgés
-    const agent = starterRoster.filter(w => w.age >= 38).sort((a, b) => b.psychology - a.psychology)[0];
+    const agent = starterRoster.slice(Math.min(8, starterRoster.length - 1)).filter(w => w.age >= 38).sort((a, b) => b.psychology - a.psychology)[0];
     if (agent) agent.role = "Road Agent";
 
     const rivals = companies
@@ -353,12 +369,131 @@
     };
   }
 
+
+  // ======================================================== TEW IX (structure réelle)
+  // tblWorker (identité) + tblWorkerSkill (compétences) + tblWorkerOver (popularité par région)
+  // tblFed (fédérations) + tblContract (qui est sous contrat où) + tblBelt (titres) + tblInfo (date de départ)
+  const isTEW = db => !!(db.tables.tblWorker && db.tables.tblWorkerSkill && db.tables.tblFed && db.tables.tblContract);
+
+  const tewEligible = w => w.Retired !== true && w.Dead !== true && w.NonWrestler !== true && w.LeftBusiness !== true && (w.Position_Wrestler === true || w.Position_Roadagent === true);
+
+  function tewFeds(db) {
+    const workers = new Map(db.tables.tblWorker.rows.map(w => [w.UID, w]));
+    const count = {};
+    db.tables.tblContract.rows.forEach(c => { const w = workers.get(c.WorkerUID); if (w && tewEligible(w)) count[c.FedUID] = (count[c.FedUID] || 0) + 1; });
+    return db.tables.tblFed.rows
+      .map(f => ({ id: f.UID, name: String(f.Name), abbr: String(f.Initials || ""), prestige: num(f.Prestige), count: count[f.UID] || 0 }))
+      .filter(f => f.count > 0).sort((a, b) => b.count - a.count);
+  }
+
+  function tewStartDate(db) {
+    const i = db.tables.tblInfo && db.tables.tblInfo.rows[0];
+    const y = i && num(i.StartYear), m = i && num(i.StartMonth);
+    return Number.isFinite(y) && y > 1900 ? `${y}-${String(Number.isFinite(m) && m >= 1 && m <= 12 ? m : 1).padStart(2, "0")}-01` : null;
+  }
+
+  /** cfg : { fedId, rosterSize, maxTotal, gender: "all"|"male"|"female", name } */
+  function buildTEW(db, cfg) {
+    const Eng = getEngine();
+    const T = db.tables;
+    const startDate = cfg.startDate || tewStartDate(db);
+    const refYear = startDate ? Number(startDate.slice(0, 4)) : new Date().getFullYear();
+    const skill = new Map(T.tblWorkerSkill.rows.map(r => [r.WorkerUID, r]));
+    const over = new Map((T.tblWorkerOver ? T.tblWorkerOver.rows : []).map(r => [r.WorkerUID, r]));
+    const contracts = new Map();
+    T.tblContract.rows.forEach(c => { if (String(c.FedUID) === String(cfg.fedId)) contracts.set(c.WorkerUID, c); });
+
+    const top = (arr, n) => arr.filter(Number.isFinite).sort((a, b) => b - a).slice(0, n);
+    const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+    const c100 = v => clamp(Math.round(v), 1, 99);
+
+    const make = w => {
+      const sk = skill.get(w.UID);
+      if (!sk) return null;
+      const g = k => num(sk[k]);
+      const ring = [g("Brawl"), g("Air"), g("Technical"), g("Power"), g("Puroresu"), g("Hardcore")];
+      const inRing = c100(0.7 * mean(top(ring, 3)) + 0.3 * (Number.isFinite(g("Basics")) ? g("Basics") : mean(top(ring, 3))));
+      const ov = over.get(w.UID);
+      const overs = ov ? Object.keys(ov).filter(k => /^Over\d+$/.test(k)).map(k => num(ov[k])) : [];
+      const popularity = overs.length ? c100(mean(top(overs, 10))) : 40;
+      const b = w.Birthday ? new Date(w.Birthday) : null;
+      const age = b && !isNaN(b) && b.getFullYear() > 1900 ? clamp(refYear - b.getFullYear(), 16, 80) : 28;
+      // Style déduit des compétences dominantes
+      const groups = { "High-flyer": [g("Air"), g("Flash")], Powerhouse: [g("Power"), g("Tough")], Technicien: [g("Technical"), g("Basics")], Brawler: [g("Brawl"), g("Hardcore"), g("Puroresu")] };
+      let style = "Polyvalent", best = 55;
+      Object.entries(groups).forEach(([k, v]) => { const m = mean(v.filter(Number.isFinite)); if (m > best) { best = m; style = k; } });
+      const ct = contracts.get(w.UID);
+      const rec = {
+        ringName: String(w.Shortname || w.Name || "").trim() || String(w.Name),
+        realName: String(w.Name || "").trim(),
+        gimmick: "", finisher: "Finisher", age,
+        alignment: ct && ct.Face === false ? "Heel" : "Face",
+        style, role: w.Position_Roadagent === true && w.Position_Wrestler !== true ? "Road Agent" : "Wrestler",
+        inRing, psychology: c100(mean([g("Psych"), g("Sell")].filter(Number.isFinite)) || inRing * 0.9),
+        charisma: c100(mean([g("Charisma"), g("Star")].filter(Number.isFinite)) || 60),
+        mic: c100(g("Mic") || 50), stamina: c100(mean([g("Stamina"), g("Athletic")].filter(Number.isFinite)) || 65),
+        popularity, morale: 80
+      };
+      rec.askingPay = Eng ? Eng.contractAsk(rec, 26) : 250000;
+      rec._uid = w.UID;
+      rec._days = ct ? num(ct.Daysleft) : NaN;
+      return rec;
+    };
+
+    const gOk = w => cfg.gender === "male" ? w.Gender === 1 : cfg.gender === "female" ? w.Gender !== 1 : true;
+    const all = T.tblWorker.rows.filter(w => tewEligible(w) && gOk(w)).map(make).filter(Boolean);
+    if (!all.length) throw new Error("Aucun catcheur lisible dans cette base.");
+    const ranked = all.slice().sort((a, b) => overallOf(b) - overallOf(a));
+    const members = ranked.filter(w => contracts.has(w._uid));
+    const size = Math.max(4, cfg.rosterSize || 24);
+    let roster = members.slice(0, size);
+    const warnings = [];
+    if (!roster.length) { roster = ranked.slice(0, size); warnings.push("Cette fédération n'a aucun talent éligible : roster = meilleurs talents de la base."); }
+    const rosterIds = new Set(roster.map(w => w._uid));
+    const strip = w => { const o = { ...w }; delete o._uid; delete o._days; return o; };
+
+    const starterRoster = roster.map(w => {
+      const o = strip(w);
+      const weeks = Number.isFinite(w._days) && w._days > 7 ? Math.round(w._days / 7) : 26;
+      o.contract = { type: "exclusive", pay: o.askingPay, weeksLeft: clamp(weeks, 26, 104) };
+      return o;
+    });
+    if (!starterRoster.some(w => w.role === "Road Agent")) {
+      const agent = starterRoster.slice(8).filter(w => w.age >= 36).sort((a, b) => b.psychology - a.psychology)[0];
+      if (agent) agent.role = "Road Agent";
+    }
+    const freeAgents = ranked.filter(w => !rosterIds.has(w._uid)).slice(0, Math.max(0, (cfg.maxTotal || 300) - roster.length)).map(strip);
+
+    const feds = tewFeds(db);
+    const mine = feds.find(f => String(f.id) === String(cfg.fedId));
+    const rivals = feds.filter(f => String(f.id) !== String(cfg.fedId)).sort((a, b) => (b.prestige || 0) - (a.prestige || 0)).slice(0, 6)
+      .map(f => ({ id: "tew_" + f.id, name: f.name, abbr: (f.abbr || f.name.slice(0, 3)).slice(0, 5).toUpperCase(), reputation: clamp(f.prestige || 50, 5, 98), style: "Mixte" }));
+
+    const workerByUid = new Map(T.tblWorker.rows.map(w => [w.UID, w]));
+    const titles = (T.tblBelt ? T.tblBelt.rows : [])
+      .filter(b => b.Active === true && String(b.Fed) === String(cfg.fedId) && !(num(b.Holder2) > 0) && String(b.Name || "").trim())
+      .slice(0, 8).map(b => {
+        const h = workerByUid.get(b.Holder1);
+        const hn = h ? String(h.Shortname || h.Name) : "";
+        return { name: String(b.Name).trim(), prestige: clamp(num(b.Prestige) || 70, 10, 100), holderName: starterRoster.some(r => r.ringName === hn) ? hn : "" };
+      });
+
+    return {
+      db: {
+        meta: { name: cfg.name || (mine ? `TEW — ${mine.name}` : "TEW"), author: "Import TEW", description: "Importée depuis TEW IX" },
+        startDate: startDate || undefined,
+        rivalPromotions: rivals, starterRoster, freeAgents, starterTitles: titles
+      },
+      report: { workers: all.length, roster: starterRoster.length, freeAgents: freeAgents.length, rivals: rivals.length, titles: titles.length, warnings, fed: mine ? mine.name : "", startDate }
+    };
+  }
+
   /** Résumé du schéma (noms de tables/colonnes seulement, sans données) pour diagnostic. */
   function schemaSummary(db) {
     return Object.entries(db.tables).map(([n, t]) => `${n} (${t.rows.length} lignes): ${t.columns.join(", ")}`).join("\n");
   }
 
-  const api = { sniff, readDatabase, guessTables, detectWorkerMapping, convertWorkers, convertCompanies, convertTitles, buildDatabase, schemaSummary, tablesFromJSON, tablesFromCSV, norm };
+  const api = { isTEW, tewFeds, tewStartDate, buildTEW, sniff, readDatabase, guessTables, detectWorkerMapping, convertWorkers, convertCompanies, convertTitles, buildDatabase, schemaSummary, tablesFromJSON, tablesFromCSV, norm };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PWSImporter = api;
 })(typeof window !== "undefined" ? window : globalThis);

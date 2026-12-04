@@ -73,5 +73,47 @@ require("../engine.js");
   await assert.rejects(() => I.readDatabase({ name: "z.bin", buffer: new Uint8Array([1, 2, 3]).buffer }, env), /Format non reconnu/);
   assert.throws(() => I.buildDatabase(db, { workerTable: "nope", mapping: map }), /table/);
   assert(I.schemaSummary(db).includes("tblWorker (4 lignes)"));
+  // ---- Structure réelle TEW IX (tables séparées : identité / compétences / popularité / contrats)
+  const tew9 = mk([
+    "CREATE TABLE tblWorker (UID INTEGER, Name TEXT, Shortname TEXT, Gender INT, Birthday TEXT, Retired INT, Dead INT, NonWrestler INT, LeftBusiness INT, Position_Wrestler INT, Position_Roadagent INT)",
+    "CREATE TABLE tblWorkerSkill (WorkerUID INTEGER, Brawl INT, Air INT, Technical INT, Power INT, Stamina INT, Athletic INT, Psych INT, Sell INT, Charisma INT, Star INT, Mic INT, Basics INT, Puroresu INT, Hardcore INT, Flash INT, Tough INT)",
+    "CREATE TABLE tblWorkerOver (WorkerUID INTEGER, Over1 INT, Over2 INT, Over3 INT)",
+    "CREATE TABLE tblFed (UID INTEGER, Name TEXT, Initials TEXT, Prestige INT)",
+    "CREATE TABLE tblContract (UID INTEGER, FedUID INT, WorkerUID INT, Face INT, Daysleft INT)",
+    "CREATE TABLE tblBelt (UID INTEGER, Name TEXT, Fed INT, Prestige INT, Active INT, Holder1 INT, Holder2 INT)",
+    "CREATE TABLE tblInfo (Title TEXT, StartYear INT, StartMonth INT)",
+    "INSERT INTO tblInfo VALUES ('Mod test', 2004, 4)",
+    "INSERT INTO tblWorker VALUES (1,'Shawn Hart','Shawn Hart',1,'1965-07-22',0,0,0,0,1,0)",
+    "INSERT INTO tblWorker VALUES (2,'Retired Guy','Retired Guy',1,'1950-01-01',1,0,0,0,1,0)",
+    "INSERT INTO tblWorker VALUES (3,'Lady Fly','Lady Fly',5,'1990-02-02',0,0,0,0,1,0)",
+    "INSERT INTO tblWorker VALUES (4,'Free Bird','Free Bird',1,'1995-05-05',0,0,0,0,1,0)",
+    "INSERT INTO tblWorkerSkill VALUES (1,80,10,90,50,70,60,92,70,80,85,75,88,40,30,10,60)",
+    "INSERT INTO tblWorkerSkill VALUES (2,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50)",
+    "INSERT INTO tblWorkerSkill VALUES (3,20,92,60,10,70,70,70,60,70,70,50,70,30,10,80,30)",
+    "INSERT INTO tblWorkerSkill VALUES (4,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60)",
+    "INSERT INTO tblWorkerOver VALUES (1,85,70,40)", "INSERT INTO tblWorkerOver VALUES (3,50,50,50)",
+    "INSERT INTO tblFed VALUES (1,'Big Fed','BIG',80)", "INSERT INTO tblFed VALUES (2,'Small Fed','SML',40)",
+    "INSERT INTO tblContract VALUES (1,1,1,1,90)", "INSERT INTO tblContract VALUES (2,1,3,0,-1)", "INSERT INTO tblContract VALUES (3,1,2,1,50)",
+    "INSERT INTO tblBelt VALUES (1,'Big Title',1,85,1,1,0)", "INSERT INTO tblBelt VALUES (2,'Big Tag',1,60,1,1,3)", "INSERT INTO tblBelt VALUES (3,'Old Title',1,60,0,1,0)"
+  ]);
+  const dT = await I.readDatabase({ name: "tew.db", buffer: tew9 }, env);
+  assert(I.isTEW(dT));
+  const feds = I.tewFeds(dT);
+  assert.deepStrictEqual(feds.map(f => f.abbr), ["BIG"], "seules les fédérations avec des talents éligibles");
+  assert.strictEqual(I.tewStartDate(dT), "2004-04-01");
+  const rT = I.buildTEW(dT, { fedId: 1, rosterSize: 4, maxTotal: 50, gender: "all" });
+  const all = [...rT.db.starterRoster, ...rT.db.freeAgents];
+  assert(!all.find(w => w.ringName === "Retired Guy"), "retraités exclus");
+  const sh = all.find(w => w.ringName === "Shawn Hart");
+  assert.strictEqual(sh.age, 39, "âge calculé à la date de départ du mod");
+  assert.strictEqual(sh.alignment, "Face"); assert.strictEqual(sh.style, "Technicien"); assert.strictEqual(sh.popularity, 65);
+  assert.strictEqual(all.find(w => w.ringName === "Lady Fly").alignment, "Heel", "Face=false -> Heel");
+  assert.strictEqual(all.find(w => w.ringName === "Lady Fly").style, "High-flyer");
+  assert(rT.db.starterRoster.every(w => w.contract.weeksLeft >= 26));
+  assert.strictEqual(rT.db.startDate, "2004-04-01");
+  assert.deepStrictEqual(rT.db.starterTitles.map(t => t.name), ["Big Title"], "titres actifs, simples, de la fédération");
+  assert.strictEqual(rT.db.starterTitles[0].holderName, "Shawn Hart");
+  const men = I.buildTEW(dT, { fedId: 1, rosterSize: 4, gender: "male" });
+  assert(![...men.db.starterRoster, ...men.db.freeAgents].some(w => w.ringName === "Lady Fly"));
   console.log("OK importer");
 })().catch(e => { console.error(e); process.exit(1); });

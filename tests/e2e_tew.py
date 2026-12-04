@@ -1,0 +1,26 @@
+import asyncio, subprocess, time
+from playwright.async_api import async_playwright
+srv = subprocess.Popen(["python3","-m","http.server","8769","-d","/home/claude/pwsmobile"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+time.sleep(1)
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(); pg = await b.new_page(viewport={"width":390,"height":844})
+        errs=[]; pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
+        await pg.goto("http://localhost:8769/index.html")
+        await pg.wait_for_selector("#tutorialDialog[open]"); await pg.click("#tutoSkip")
+        await pg.click('[data-tab="federation"]')
+        t=time.time()
+        await pg.set_input_files("#importerFile", "/home/claude/tests/real.mdb")
+        await pg.wait_for_selector("#tewFed", timeout=60000)
+        print("lecture+detection s:", round(time.time()-t,1))
+        await pg.screenshot(path="t1_tew.png")
+        print("feds:", (await pg.inner_text("#tewFed")).split("\n")[:3])
+        await pg.click("#impGo"); await pg.wait_for_timeout(800)
+        print("roster:", await pg.inner_text("#wrestlerCount"), "| date:", await pg.inner_text("#currentDateLabel"), "| db:", await pg.inner_text("#activeDbName"))
+        print("titles:", await pg.evaluate("state.titles.map(t=>t.name+'→'+wName(t.holderId)).join('; ')"))
+        print("shows:", await pg.evaluate("state.shows.length"), "free agents:", await pg.evaluate("state.freeAgents.length"))
+        await pg.click('[data-tab="booking"]'); await pg.click("#autoBookShowBtn"); await pg.click("#runShowBtn")
+        await pg.wait_for_selector("#reportDialog[open]"); await pg.screenshot(path="t2_show.png"); await pg.click("#rpClose")
+        await pg.click('[data-tab="dashboard"]'); await pg.screenshot(path="t3_dash.png")
+        print("errors:", errs); await b.close()
+asyncio.run(main()); srv.terminate()
