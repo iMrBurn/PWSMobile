@@ -402,7 +402,12 @@
     const skill = new Map(T.tblWorkerSkill.rows.map(r => [r.WorkerUID, r]));
     const over = new Map((T.tblWorkerOver ? T.tblWorkerOver.rows : []).map(r => [r.WorkerUID, r]));
     const contracts = new Map();
-    T.tblContract.rows.forEach(c => { if (String(c.FedUID) === String(cfg.fedId)) contracts.set(c.WorkerUID, c); });
+    const fedAbbr = new Map(T.tblFed.rows.map(f => [f.UID, String(f.Initials || f.Name || "").slice(0, 8)]));
+    const elsewhere = new Map();
+    T.tblContract.rows.forEach(c => {
+      if (String(c.FedUID) === String(cfg.fedId)) contracts.set(c.WorkerUID, c);
+      else if (!elsewhere.has(c.WorkerUID)) elsewhere.set(c.WorkerUID, fedAbbr.get(c.FedUID) || "");
+    });
 
     const top = (arr, n) => arr.filter(Number.isFinite).sort((a, b) => b - a).slice(0, n);
     const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
@@ -437,6 +442,8 @@
       };
       rec.askingPay = Eng ? Eng.contractAsk(rec, 26) : 250000;
       rec._uid = w.UID;
+      rec.pic = w.Picture ? String(w.Picture) : "";
+      rec.fed = elsewhere.get(w.UID) || (ct ? "" : "Libre");
       rec._days = ct ? num(ct.Daysleft) : NaN;
       return rec;
     };

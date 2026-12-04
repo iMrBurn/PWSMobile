@@ -143,7 +143,8 @@ function overallOf(w) {
   return Math.round(((w.inRing ?? 65) + (w.psychology ?? 65) + (w.charisma ?? 65) + (w.mic ?? 65) + (w.stamina ?? 65)) / 5);
 }
 
-function avatarHTML(img, fallbackText) {
+function avatarHTML(img, fallbackText, w) {
+  if (!img && w && typeof lookupPic === "function") img = lookupPic(w);
   if (img) return `<div class="avatar"><img src="${escapeHTML(img)}" alt=""></div>`;
   return `<div class="avatar">${escapeHTML((fallbackText || "?").slice(0, 1).toUpperCase())}</div>`;
 }
@@ -475,7 +476,7 @@ function renderRoster() {
     const el = document.createElement("article");
     el.className = "wrestler-card";
     el.innerHTML = `
-      ${avatarHTML(w.image, w.ringName)}
+      ${avatarHTML(w.image, w.ringName, w)}
       <div class="card-main">
         <strong>${escapeHTML(w.ringName)} ${w.role !== "Wrestler" ? `<span class="badge">${escapeHTML(w.role)}</span>` : ""}</strong>
         <small>${escapeHTML(w.style)} · Pop ${w.popularity} · Mom. ${w.momentum ?? 50} · Moral ${w.morale}%</small>
@@ -503,7 +504,7 @@ function openWrestlerDetail(id) {
   document.getElementById("wrestlerDetailContent").innerHTML = `
     <div class="dialog-head">
       <div style="display:flex;gap:12px;align-items:center">
-        ${avatarHTML(w.image, w.ringName)}
+        ${avatarHTML(w.image, w.ringName, w)}
         <div>
           <div class="eyebrow">${escapeHTML(w.role || "Wrestler")} · ${escapeHTML(w.alignment)} · ${escapeHTML(w.style)}</div>
           <h2>${escapeHTML(w.ringName)}</h2>
@@ -1206,18 +1207,28 @@ function promiseLabel(p) {
   return `2 victoires (${p.progress || 0}/2)`;
 }
 
+let marketQuery = "";
+let marketLimit = 40;
 function renderUniverse() {
   const mList = document.getElementById("marketList");
-  mList.innerHTML = state.freeAgents.length ? "" : `<div class="empty-card">Aucun agent libre disponible sur le marché.</div>`;
-  state.freeAgents.forEach((fa, idx) => {
+  if (!document.getElementById("marketSearch")) {
+    const inp = document.createElement("input");
+    inp.id = "marketSearch"; inp.className = "search"; inp.placeholder = "Rechercher (nom, style, fédération)…"; inp.autocomplete = "off";
+    inp.style.marginBottom = "10px";
+    inp.oninput = () => { marketQuery = inp.value.trim().toLowerCase(); marketLimit = 40; renderUniverse(); };
+    mList.before(inp);
+  }
+  const matches = state.freeAgents.map((fa, idx) => ({ fa, idx })).filter(({ fa }) => !marketQuery || `${fa.ringName} ${fa.realName || ""} ${fa.style} ${fa.fed || ""}`.toLowerCase().includes(marketQuery));
+  mList.innerHTML = matches.length ? "" : `<div class="empty-card">${state.freeAgents.length ? "Aucun résultat." : "Aucun agent libre disponible sur le marché."}</div>`;
+  matches.slice(0, marketLimit).forEach(({ fa, idx }) => {
     const ovr = overallOf(fa);
     const el = document.createElement("article");
     el.className = "item-card";
     el.innerHTML = `
-      ${avatarHTML(fa.image, fa.ringName)}
+      ${avatarHTML(fa.image, fa.ringName, fa)}
       <div class="card-main">
         <strong>${escapeHTML(fa.ringName)} <span class="badge">${escapeHTML(fa.role || "Wrestler")}</span></strong>
-        <small>${escapeHTML(fa.style)} · Pop ${fa.popularity} · Demande : ${euro(fa.askingPay || 200000)}</small>
+        <small>${escapeHTML(fa.style)} · Pop ${fa.popularity}${fa.fed ? ` · ${escapeHTML(fa.fed)}` : ""} · Demande : ${euro(fa.askingPay || 200000)}</small>
       </div>
       <div class="rating">${ovr}<small>OVR</small></div>
       <button class="primary-btn sign-btn">Signer</button>
@@ -1232,6 +1243,7 @@ function renderUniverse() {
         age: fa.age || 27, alignment: fa.alignment || "Face", style: fa.style || "Polyvalent",
         inRing: fa.inRing, psychology: fa.psychology, charisma: fa.charisma, mic: fa.mic, stamina: fa.stamina,
         popularity: fa.popularity, momentum: 50, morale: 85, fatigue: 0, injuryWeeks: 0, wins: 0, losses: 0,
+        pic: fa.pic || "",
         contract: { type: "exclusive", pay, weeksLeft: 24 }
       });
       state.freeAgents.splice(idx, 1);
@@ -1239,6 +1251,13 @@ function renderUniverse() {
     };
     mList.appendChild(el);
   });
+  if (matches.length > marketLimit) {
+    const more = document.createElement("button");
+    more.className = "secondary-btn full";
+    more.textContent = `Voir plus (${matches.length - marketLimit} restants)`;
+    more.onclick = () => { marketLimit += 60; renderUniverse(); };
+    mList.appendChild(more);
+  }
 
   const tList = document.getElementById("titlesList");
   tList.innerHTML = state.titles.length ? "" : `<div class="empty-card">Aucun championnat créé.</div>`;
@@ -1687,7 +1706,9 @@ function normalizeWorkerRecord(rawW) {
       pay: Math.max(10000, Number(rawW.contract?.pay || rawW.askingPay || rawW.Pay || 250000) || 250000),
       weeksLeft: Math.max(1, Number(rawW.contract?.weeksLeft || 24) || 24)
     },
-    askingPay: Math.max(10000, Number(rawW.askingPay || rawW.Pay || 250000) || 250000)
+    askingPay: Math.max(10000, Number(rawW.askingPay || rawW.Pay || 250000) || 250000),
+    pic: String(rawW.pic || "").trim(),
+    fed: String(rawW.fed || "").trim()
   };
 }
 
@@ -1706,6 +1727,7 @@ function parseCSVRows(text) {
 
 function applyImportedDatabase(db, labelName) {
   const nextState = structuredClone(defaults);
+  if (state && state.ui) nextState.ui = structuredClone(state.ui);
   nextState.dbName = db.meta?.name || db.Name || labelName;
   if (db.startDate || db.Start_Date) {
     nextState.startDate = db.startDate || db.Start_Date;
