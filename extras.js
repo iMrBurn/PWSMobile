@@ -1,0 +1,605 @@
+/* PWS Mobile — extras : rapport de show animé, storylines, analyse de booking,
+ * sponsors, contrats & rivales, actualités, thèmes et tutoriel.
+ * Chargé après app.js (partage `state`, `save`, `render`, `euro`, `escapeHTML`, …).
+ */
+const EX = PWSEngine;
+
+// ------------------------------------------------------------------ ÉTAT
+function ensureExtrasState() {
+  state.ui = Object.assign({ tutorialDone: false, theme: "arene" }, state.ui || {});
+  if (!Array.isArray(state.news)) state.news = [];
+  if (!Array.isArray(state.sponsors)) state.sponsors = [];
+  if (!Array.isArray(state.sponsorOffers)) state.sponsorOffers = [];
+  if (!Array.isArray(state.poachOffers)) state.poachOffers = [];
+  if (state.lastShowRating === undefined) state.lastShowRating = null;
+  if (!state.sponsorOffers.length && state.sponsors.length < 3) {
+    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name));
+  }
+}
+
+function pushNews(text) {
+  ensureExtrasState();
+  state.news.unshift({ week: state.week, date: state.currentDate, text });
+  if (state.news.length > 30) state.news.length = 30;
+}
+
+const THEMES = {
+  arene: { label: "Arène", color: "#111114" },
+  neon: { label: "Néon", color: "#0b0a14" },
+  or: { label: "Or royal", color: "#14110a" },
+  minuit: { label: "Minuit", color: "#0a1018" }
+};
+
+function applyTheme() {
+  const t = THEMES[state.ui.theme] ? state.ui.theme : "arene";
+  document.documentElement.dataset.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute("content", THEMES[t].color);
+}
+
+// ------------------------------------------------- RAPPORT DE SHOW ANIMÉ
+function ensureReportDialog() {
+  if (document.getElementById("reportDialog")) return;
+  const d = document.createElement("dialog");
+  d.id = "reportDialog";
+  d.className = "fullscreen-dialog";
+  d.innerHTML = `
+    <div class="rp-wrap">
+      <div class="rp-top">
+        <div><div class="eyebrow" id="rpEyebrow"></div><h2 id="rpTitle"></h2></div>
+        <button class="close-btn" type="button" id="rpClose" aria-label="Fermer">✕</button>
+      </div>
+      <div id="rpStage" class="rp-stage"></div>
+      <div class="rp-actions">
+        <button class="secondary-btn" type="button" id="rpSkip">Résumé</button>
+        <button class="primary-btn" type="button" id="rpNext">Commencer</button>
+      </div>
+    </div>`;
+  document.body.appendChild(d);
+}
+
+function starBarHTML(stars) {
+  return `<div class="starbar" aria-label="${stars} étoiles"><span class="starbar-bg">★★★★★</span><span class="starbar-fill" data-target="${(stars / 5) * 100}">★★★★★</span></div>`;
+}
+
+function openShowReport(data) {
+  ensureReportDialog();
+  const d = document.getElementById("reportDialog");
+  const stage = document.getElementById("rpStage");
+  const nextBtn = document.getElementById("rpNext");
+  const skipBtn = document.getElementById("rpSkip");
+  const segs = data.segs || [];
+  let idx = -1;
+  let timer = null;
+  let revealing = false;
+
+  const stop = () => { if (timer) { clearInterval(timer); timer = null; } revealing = false; };
+  const growStars = () => stage.querySelectorAll(".starbar-fill").forEach(el => requestAnimationFrame(() => requestAnimationFrame(() => { el.style.width = el.dataset.target + "%"; })));
+  const close = () => { stop(); d.close(); };
+
+  document.getElementById("rpEyebrow").textContent = "RAPPORT DE SHOW";
+  document.getElementById("rpTitle").textContent = data.showName;
+
+  function intro() {
+    stage.innerHTML = `
+      <div class="rp-card rp-intro">
+        <div class="eyebrow">AFFLUENCE</div>
+        <div class="rp-big">${data.attendance.toLocaleString("fr-FR")}<small> / ${data.capacity.toLocaleString("fr-FR")}</small></div>
+        <div class="crowd-bar"><i style="width:${Math.round((data.attendance / data.capacity) * 100)}%"></i></div>
+        <p class="muted">${segs.length} segment(s) au programme. Appuie sur « Commencer » pour suivre la soirée.</p>
+      </div>`;
+    nextBtn.textContent = "Commencer";
+    skipBtn.classList.remove("hidden");
+  }
+
+  function showSeg(i) {
+    const s = segs[i];
+    stage.innerHTML = `
+      <div class="rp-card">
+        <div class="eyebrow">${s.main ? "★ MAIN EVENT" : `SEGMENT ${i + 1} / ${segs.length}`}</div>
+        <h3>${escapeHTML(s.title)}</h3>
+        ${starBarHTML(s.stars)}
+        <div class="rp-meta"><span>${escapeHTML(s.crowd)}</span><span>${s.rating}/100</span></div>
+        <div class="crowd-bar"><i style="width:${s.heat}%"></i></div>
+        <ul class="rp-beats"></ul>
+        <div class="rp-outcome hidden">
+          ${s.outcome ? `<strong>Vainqueur : ${escapeHTML(s.outcome)}</strong>` : "<strong>Segment terminé</strong>"}
+          ${s.notes.length ? `<div class="rp-notes">${s.notes.map(n => `<span class="badge">${escapeHTML(n)}</span>`).join("")}</div>` : ""}
+        </div>
+      </div>`;
+    growStars();
+    const ul = stage.querySelector(".rp-beats");
+    const out = stage.querySelector(".rp-outcome");
+    let k = 0;
+    const add = () => {
+      if (k >= s.beats.length) { stop(); out.classList.remove("hidden"); nextBtn.textContent = i === segs.length - 1 ? "Bilan" : "Segment suivant"; return; }
+      const b = s.beats[k++];
+      const li = document.createElement("li");
+      li.className = `beat beat-${b.type} beat-in`;
+      li.innerHTML = `<span class="beat-t">${b.t}'</span> ${escapeHTML(b.text)}`;
+      ul.appendChild(li);
+      li.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    };
+    revealing = true;
+    nextBtn.textContent = "Accélérer";
+    skipBtn.classList.remove("hidden");
+    timer = setInterval(add, 650);
+    add();
+    d._finish = () => { while (revealing) add(); };
+  }
+
+  function summary() {
+    stop();
+    const best = segs.slice().sort((a, b) => b.rating - a.rating)[0];
+    const notes = segs.flatMap(s => s.notes.filter(n => /blessé|🏥/.test(n)));
+    const stars = Math.round((data.rating / 20) * 4) / 4;
+    stage.innerHTML = `
+      <div class="rp-card rp-summary">
+        <div class="eyebrow">NOTE GLOBALE</div>
+        <div class="rp-big">${data.rating}<small>/100</small></div>
+        ${starBarHTML(stars)}
+        <div class="rp-grid">
+          <div><span>Affluence</span><strong>${data.attendance.toLocaleString("fr-FR")}</strong></div>
+          <div><span>Bilan net</span><strong style="color:${data.net >= 0 ? "var(--green)" : "#ff737b"}">${euro(data.net)}</strong></div>
+          <div><span>Réputation</span><strong>${data.repDelta > 0 ? "+" : ""}${data.repDelta}</strong></div>
+        </div>
+        ${best ? `<p class="muted">Meilleur segment : <strong>${escapeHTML(best.title)}</strong> (${best.starsLabel}).</p>` : ""}
+        ${notes.length ? `<p class="muted">${notes.map(escapeHTML).join("<br>")}</p>` : ""}
+      </div>`;
+    growStars();
+    nextBtn.textContent = "Fermer";
+    skipBtn.classList.add("hidden");
+    idx = segs.length;
+  }
+
+  nextBtn.onclick = () => {
+    if (idx >= segs.length) return close();
+    if (revealing) { d._finish && d._finish(); return; }
+    idx += 1;
+    if (idx >= segs.length) summary(); else showSeg(idx);
+  };
+  skipBtn.onclick = summary;
+  document.getElementById("rpClose").onclick = close;
+  d.oncancel = stop;
+
+  intro();
+  if (!d.open) d.showModal();
+}
+
+// ------------------------------------------------------------ STORYLINES
+function ensureStoryTab() {
+  const uTabs = document.getElementById("universeTabs");
+  if (!uTabs || uTabs.querySelector('[data-utab="story"]')) return;
+  const btn = document.createElement("button");
+  btn.className = "seg";
+  btn.dataset.utab = "story";
+  btn.textContent = "Idées";
+  uTabs.insertBefore(btn, uTabs.querySelector('[data-utab="rivalries"]'));
+  const pane = document.createElement("div");
+  pane.id = "utab-story";
+  pane.className = "utab-pane hidden";
+  pane.innerHTML = `
+    <div class="section-head" style="margin-top:6px"><h3>Idées de storylines</h3><button class="text-btn" id="refreshStoryBtn">Actualiser</button></div>
+    <div id="storyList" class="list"></div>`;
+  document.getElementById("universe").appendChild(pane);
+  btn.onclick = () => {
+    uTabs.querySelectorAll(".seg").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll(".utab-pane").forEach(p => p.classList.add("hidden"));
+    pane.classList.remove("hidden");
+    renderStorylines();
+  };
+  document.getElementById("refreshStoryBtn").onclick = renderStorylines;
+}
+
+function nextUpcomingShow() {
+  return state.shows
+    .filter(s => s.status !== "Terminé")
+    .sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.week - b.week)[0];
+}
+
+function applyStoryline(sg) {
+  const p = sg.payload;
+  const byId = id => state.wrestlers.find(w => w.id === id);
+  const addRiv = (o) => {
+    const r = { id: crypto.randomUUID(), w1: o.w1, w2: o.w2, heat: o.heat, titleId: o.titleId || "", lastBookedWeek: state.week };
+    state.rivalries.push(r);
+    return r;
+  };
+  if (sg.type === "new_rivalry") {
+    addRiv(p);
+    pushNews(`⚡ Nouvelle rivalité : ${wName(p.w1)} vs ${wName(p.w2)}.`);
+  } else if (sg.type === "title_feud") {
+    if (p.rivalryId) {
+      const r = state.rivalries.find(x => x.id === p.rivalryId);
+      if (r) { r.titleId = p.titleId; r.heat = Math.min(100, r.heat + 10); r.lastBookedWeek = state.week; }
+    } else addRiv(p);
+    const c = byId(p.w1);
+    if (c) c.momentum = Math.min(100, (c.momentum ?? 50) + 5);
+    pushNews(`🏆 ${wName(p.w1)} lance un défi à ${wName(p.w2)}.`);
+  } else if (sg.type === "betrayal") {
+    const a = byId(p.betrayerId), v = byId(p.victimId);
+    if (a) { a.alignment = "Heel"; a.momentum = Math.min(100, (a.momentum ?? 50) + 10); }
+    if (v) { v.alignment = "Face"; v.popularity = Math.min(100, (v.popularity || 40) + 3); }
+    state.teams = state.teams.filter(t => (t.id ? t.id !== p.teamId : t.name !== p.teamName));
+    addRiv({ w1: p.victimId, w2: p.betrayerId, heat: p.heat });
+    pushNews(`🗡 ${wName(p.betrayerId)} trahit ${wName(p.victimId)} : « ${p.teamName} » explose !`);
+  } else if (sg.type === "turn") {
+    const w = byId(p.id);
+    if (w) { w.alignment = p.alignment; w.momentum = Math.min(100, (w.momentum ?? 50) + 5); }
+    pushNews(`🔄 ${wName(p.id)} change de camp : ${p.alignment}.`);
+  } else if (sg.type === "blowoff") {
+    const r = state.rivalries.find(x => x.id === p.rivalryId);
+    const show = nextUpcomingShow();
+    if (!r || !show) return alert("Programme d'abord un show à venir pour booker ce blow-off.");
+    const a = byId(r.w1), b = byId(r.w2);
+    if (!a || !b) return;
+    const has = id => state.matchTypes.some(m => m.id === id);
+    const ag = state.wrestlers.filter(w => w.role === "Road Agent" || (w.psychology || 0) >= 80)[0];
+    show.card = show.card || [];
+    show.card.push({
+      id: crypto.randomUUID(), kind: "match", matchType: has("cage") ? "cage" : has("hardcore") ? "hardcore" : "1v1",
+      duration: 20, w1: a.id, w2: b.id, w3: "", w4: "", roadAgentId: ag ? ag.id : "",
+      winnerSide: EX.skillOf(a) + (a.momentum ?? 50) * 0.2 >= EX.skillOf(b) + (b.momentum ?? 50) * 0.2 ? "A" : "B",
+      finish: "clean", titleId: r.titleId || "", rivalryId: r.id
+    });
+    selectedBookingShowId = show.id;
+    pushNews(`🔥 Blow-off programmé : ${a.ringName} vs ${b.ringName} à ${show.name}.`);
+    save();
+    go("booking");
+    return;
+  }
+  save();
+}
+
+function renderStorylines() {
+  const list = document.getElementById("storyList");
+  if (!list) return;
+  const sugg = EX.suggestStorylines({ wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, teams: state.teams, week: state.week });
+  if (!sugg.length) {
+    list.innerHTML = `<div class="empty-card">Pas d'idée pour l'instant. Charge l'univers de départ ou signe des talents Face et Heel.</div>`;
+    return;
+  }
+  const ICON = { new_rivalry: "⚡", title_feud: "🏆", betrayal: "🗡", blowoff: "🔥", turn: "🔄" };
+  list.innerHTML = sugg.map((s, i) => `
+    <article class="item-card story-card">
+      <div class="avatar">${ICON[s.type] || "✦"}</div>
+      <div class="card-main">
+        <strong>${escapeHTML(s.title)}</strong>
+        <small>${escapeHTML(s.text)}</small>
+        <button class="primary-btn story-go" data-i="${i}" style="margin-top:8px">${escapeHTML(s.action)}</button>
+      </div>
+    </article>`).join("");
+  list.querySelectorAll(".story-go").forEach(b => (b.onclick = () => applyStoryline(sugg[+b.dataset.i])));
+}
+
+// -------------------------------------------------------- BOOKING : ANALYSE
+function renderBookingExtras(show) {
+  let box = document.getElementById("bookingInsights");
+  const anchor = document.getElementById("bookingCardList");
+  if (!anchor) return;
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "bookingInsights";
+    box.className = "panel";
+    anchor.after(box);
+  }
+  const card = show.card || [];
+  if (!card.length) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const ctx = { wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, matchTypes: state.matchTypes };
+  const lines = card.map((seg, i) => {
+    const p = EX.previewSegment(Object.assign({ seg }, ctx));
+    return `<div class="summary-line"><span>${i === card.length - 1 ? "★ " : ""}${escapeHTML(formatSegmentTitle(seg))}</span><strong class="stars">${p.starsLabel}</strong></div>`;
+  }).join("");
+  const warns = EX.analyzeCard({ card, wrestlers: state.wrestlers, titles: state.titles, rivalries: state.rivalries, promises: state.promises, week: state.week });
+  const ICON = { warn: "⚠️", tip: "💡", good: "✅" };
+  box.innerHTML = `
+    <h3>Analyse du booker</h3>
+    <p class="muted" style="margin:0 0 8px">Notes estimées (hors aléatoire)</p>
+    ${lines}
+    <div class="insights">${warns.map(w => `<div class="insight insight-${w.level}">${ICON[w.level]} ${escapeHTML(w.text)}</div>`).join("")}</div>`;
+}
+
+// ---------------------------------------------------------- ACTUALITÉS
+function renderNews() {
+  let panel = document.getElementById("newsPanel");
+  const alerts = document.getElementById("dashboardAlerts");
+  if (!alerts) return;
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "newsPanel";
+    alerts.after(panel);
+  }
+  const items = state.news.slice(0, 5);
+  panel.innerHTML = `
+    <div class="section-head"><h3>Actualités</h3></div>
+    <div class="list">${items.length ? items.map(n => `<div class="item-card"><div class="card-main"><small style="color:#eee;font-size:12px">${escapeHTML(n.text)}</small><small>${escapeHTML(n.date || "Sem. " + n.week)}</small></div></div>`).join("") : `<div class="empty-card">Rien à signaler pour l'instant.</div>`}</div>`;
+}
+
+// ---------------------------------------------------- GESTION : SPONSORS…
+function releaseWrestler(id, toMarket) {
+  const w = state.wrestlers.find(x => x.id === id);
+  if (!w) return;
+  state.titles.forEach(t => {
+    if (t.holderId === id) {
+      const reign = (t.history || []).find(r => r.holderId === id && !r.endWeek);
+      if (reign) reign.endWeek = state.week;
+      t.holderId = "";
+      pushNews(`🏆 ${t.name} est vacant.`);
+    }
+  });
+  state.rivalries = state.rivalries.filter(r => r.w1 !== id && r.w2 !== id);
+  state.promises = state.promises.filter(p => p.wrestlerId !== id);
+  state.shows.forEach(s => {
+    if (s.status !== "Terminé") s.card = (s.card || []).filter(seg => ![seg.w1, seg.w2, seg.w3, seg.w4].includes(id));
+  });
+  if (toMarket) {
+    const fa = structuredClone(w);
+    delete fa.id; delete fa.contract;
+    fa.askingPay = EX.contractAsk(w, 26);
+    state.freeAgents.push(fa);
+  }
+  state.wrestlers = state.wrestlers.filter(x => x.id !== id);
+  state.poachOffers = state.poachOffers.filter(o => o.wrestlerId !== id);
+}
+
+function ensureNegDialog() {
+  if (document.getElementById("negDialog")) return;
+  const d = document.createElement("dialog");
+  d.id = "negDialog";
+  d.innerHTML = `
+    <form method="dialog" id="negForm">
+      <div class="dialog-head"><div><div class="eyebrow">CONTRAT</div><h2 id="negTitle"></h2></div><button class="close-btn" value="cancel">✕</button></div>
+      <p class="muted" id="negInfo"></p>
+      <label>Durée<select id="negTerm"><option value="12">12 semaines</option><option value="26" selected>26 semaines (−5 %)</option><option value="52">52 semaines (−10 %)</option></select></label>
+      <label>Offre<select id="negOffer"><option value="1">Tarif demandé (accepté)</option><option value="0.9">−10 % (risqué)</option><option value="0.8">−20 % (très risqué)</option></select></label>
+      <p id="negAsk" class="muted"></p>
+      <button class="primary-btn full" type="button" id="negGo">Proposer le contrat</button>
+    </form>`;
+  document.body.appendChild(d);
+}
+
+function openNegotiation(id) {
+  const w = state.wrestlers.find(x => x.id === id);
+  if (!w) return;
+  ensureNegDialog();
+  const d = document.getElementById("negDialog");
+  const term = document.getElementById("negTerm");
+  const offer = document.getElementById("negOffer");
+  const upd = () => {
+    const ask = EX.contractAsk(w, +term.value);
+    document.getElementById("negAsk").innerHTML = `Demande : <strong>${euro(ask)}</strong> / sem. · Votre offre : <strong>${euro(Math.round(ask * +offer.value / 100) * 100)}</strong>`;
+  };
+  document.getElementById("negTitle").textContent = w.ringName;
+  document.getElementById("negInfo").textContent = `Moral ${w.morale ?? 80}/100 · OVR ${EX.ovr(w)} · Pop ${w.popularity ?? 40} · Contrat actuel : ${w.contract ? euro(w.contract.pay) + " / " + w.contract.weeksLeft + " sem." : "aucun"}`;
+  term.onchange = offer.onchange = upd;
+  upd();
+  document.getElementById("negGo").onclick = () => {
+    const weeks = +term.value;
+    const pay = Math.round(EX.contractAsk(w, weeks) * +offer.value / 100) * 100;
+    const res = EX.negotiateContract(w, pay, weeks);
+    d.close();
+    if (res.accepted) {
+      w.contract = { type: "exclusive", pay, weeksLeft: weeks };
+      w.morale = Math.min(100, (w.morale ?? 80) + 8);
+      pushNews(`📄 ${w.ringName} prolonge pour ${weeks} semaines (${euro(pay)}/sem.).`);
+    } else {
+      w.morale = Math.max(5, (w.morale ?? 80) - 4);
+      alert(res.reason);
+    }
+    save();
+  };
+  d.showModal();
+}
+
+function renderMgmtExtras() {
+  const fed = document.getElementById("federation");
+  if (!fed) return;
+  let box = document.getElementById("mgmtExtras");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "mgmtExtras";
+    fed.querySelector(".page-heading").after(box);
+  }
+  const sponsorIncome = state.sponsors.reduce((a, s) => a + s.weeklyPay, 0);
+  const expiring = state.wrestlers.filter(w => w.contract).sort((a, b) => a.contract.weeksLeft - b.contract.weeksLeft).slice(0, 6);
+
+  box.innerHTML = `
+    <div class="panel">
+      <h3>Sponsors <small class="muted">· ${euro(sponsorIncome)} / sem.</small></h3>
+      ${state.sponsors.length ? state.sponsors.map(s => `
+        <div class="item-card" style="padding:10px 13px;margin-bottom:8px">
+          <div class="card-main"><strong>${escapeHTML(s.name)}</strong><small>${euro(s.weeklyPay)}/sem. · ${s.weeksLeft} sem. restantes · note min. ${s.minRating}${s.strikes ? ` · ⚠ ${s.strikes}/3` : ""}</small></div>
+          <button class="icon-btn sp-cancel" data-id="${s.id}">×</button>
+        </div>`).join("") : `<div class="empty-card">Aucun sponsor actif.</div>`}
+      <div class="eyebrow" style="margin:12px 0 6px">OFFRES</div>
+      ${state.sponsorOffers.length ? state.sponsorOffers.map(o => `
+        <div class="item-card" style="padding:10px 13px;margin-bottom:8px">
+          <div class="card-main"><strong>${escapeHTML(o.name)}</strong><small>${euro(o.weeklyPay)}/sem. · ${o.weeks} sem. · prime ${euro(o.signBonus)} · exige note ≥ ${o.minRating}</small></div>
+          <button class="primary-btn sp-sign" data-id="${o.id}">Signer</button>
+        </div>`).join("") : `<div class="empty-card">Pas d'offre pour le moment (nouvelles offres toutes les 4 semaines).</div>`}
+    </div>
+
+    <div class="panel">
+      <h3>Contrats & rivales</h3>
+      ${state.poachOffers.map(o => {
+        const w = state.wrestlers.find(x => x.id === o.wrestlerId);
+        if (!w) return "";
+        return `<div class="item-card poach" style="padding:10px 13px;margin-bottom:8px">
+          <div class="card-main"><strong>🚨 ${escapeHTML(o.rivalAbbr)} courtise ${escapeHTML(w.ringName)}</strong><small>Offre rivale : ${euro(o.pay)}/sem. · réponse avant la sem. ${o.expiresWeek}</small></div>
+          <button class="primary-btn po-match" data-id="${o.id}">Égaler</button>
+          <button class="icon-btn po-let" data-id="${o.id}">×</button>
+        </div>`;
+      }).join("")}
+      ${expiring.length ? expiring.map(w => `
+        <div class="item-card" style="padding:10px 13px;margin-bottom:8px">
+          <div class="card-main"><strong>${escapeHTML(w.ringName)}</strong><small>${w.contract.weeksLeft > 0 ? w.contract.weeksLeft + " sem. restantes" : "<span style=\"color:#ff737b\">Contrat expiré</span>"} · ${euro(w.contract.pay)}/sem. · moral ${w.morale ?? 80}</small></div>
+          <button class="secondary-btn ct-neg" data-id="${w.id}">Renégocier</button>
+        </div>`).join("") : `<div class="empty-card">Aucun contrat à gérer.</div>`}
+    </div>`;
+
+  box.querySelectorAll(".sp-cancel").forEach(b => (b.onclick = () => {
+    const s = state.sponsors.find(x => x.id === b.dataset.id);
+    if (s && confirm(`Rompre le contrat avec ${s.name} ? (pénalité : 2 semaines de revenus)`)) {
+      addFinanceEntry(`Pénalité de rupture : ${s.name}`, -s.weeklyPay * 2);
+      state.sponsors = state.sponsors.filter(x => x.id !== s.id);
+      save();
+    }
+  }));
+  box.querySelectorAll(".sp-sign").forEach(b => (b.onclick = () => {
+    const o = state.sponsorOffers.find(x => x.id === b.dataset.id);
+    if (!o) return;
+    if (state.sponsors.length >= 3) return alert("Maximum 3 sponsors simultanés.");
+    state.sponsors.push({ id: o.id, name: o.name, weeklyPay: o.weeklyPay, weeksLeft: o.weeks, minRating: o.minRating, strikes: 0 });
+    state.sponsorOffers = state.sponsorOffers.filter(x => x.id !== o.id);
+    addFinanceEntry(`Prime de signature sponsor : ${o.name}`, o.signBonus);
+    pushNews(`🤝 Nouveau sponsor : ${o.name} (${euro(o.weeklyPay)}/sem.).`);
+    save();
+  }));
+  box.querySelectorAll(".ct-neg").forEach(b => (b.onclick = () => openNegotiation(b.dataset.id)));
+  box.querySelectorAll(".po-match").forEach(b => (b.onclick = () => {
+    const o = state.poachOffers.find(x => x.id === b.dataset.id);
+    const w = o && state.wrestlers.find(x => x.id === o.wrestlerId);
+    if (!w) return;
+    w.contract = { type: "exclusive", pay: o.pay, weeksLeft: 26 };
+    w.morale = Math.min(100, (w.morale ?? 80) + 10);
+    state.poachOffers = state.poachOffers.filter(x => x.id !== o.id);
+    pushNews(`✅ ${w.ringName} refuse ${o.rivalAbbr} et reste (${euro(o.pay)}/sem.).`);
+    save();
+  }));
+  box.querySelectorAll(".po-let").forEach(b => (b.onclick = () => {
+    const o = state.poachOffers.find(x => x.id === b.dataset.id);
+    if (!o) return;
+    const name = wName(o.wrestlerId);
+    if (!confirm(`Laisser ${name} partir chez ${o.rivalAbbr} ?`)) return;
+    pushNews(`👋 ${name} signe chez ${o.rivalAbbr}.`);
+    releaseWrestler(o.wrestlerId, false);
+    save();
+  }));
+}
+
+// Tick hebdomadaire appelé par app.js au changement de semaine
+function extrasWeeklyTick() {
+  ensureExtrasState();
+
+  // Sponsors
+  state.sponsors.slice().forEach(sp => {
+    const ok = state.lastShowRating === null || state.lastShowRating >= sp.minRating;
+    if (ok) addFinanceEntry(`Sponsor : ${sp.name} (Sem. ${state.week})`, sp.weeklyPay);
+    else {
+      sp.strikes = (sp.strikes || 0) + 1;
+      pushNews(`⚠ ${sp.name} est mécontent de la qualité de vos shows (${sp.strikes}/3).`);
+    }
+    sp.weeksLeft -= 1;
+    if (sp.strikes >= 3) { pushNews(`❌ ${sp.name} rompt son contrat.`); state.sponsors = state.sponsors.filter(x => x.id !== sp.id); }
+    else if (sp.weeksLeft <= 0) { pushNews(`📅 Contrat sponsor terminé : ${sp.name}.`); state.sponsors = state.sponsors.filter(x => x.id !== sp.id); }
+  });
+  if (!state.sponsorOffers.length || state.week % 4 === 1) {
+    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name));
+  }
+
+  // Offres de rivales
+  state.poachOffers.filter(o => o.expiresWeek < state.week).forEach(o => {
+    const w = state.wrestlers.find(x => x.id === o.wrestlerId);
+    if (w) { pushNews(`👋 ${w.ringName} rejoint ${o.rivalAbbr} (offre non égalée).`); releaseWrestler(w.id, false); }
+  });
+  state.poachOffers = state.poachOffers.filter(o => o.expiresWeek >= state.week);
+  EX.rivalPoachOffers({ wrestlers: state.wrestlers, rivals: state.rivalPromotions, offers: state.poachOffers, week: state.week }).forEach(o => {
+    state.poachOffers.push(o);
+    pushNews(`🚨 ${o.rivalAbbr} courtise ${wName(o.wrestlerId)} !`);
+  });
+
+  // Contrats expirés : 2 semaines de grâce puis départ
+  state.wrestlers.slice().forEach(w => {
+    if (!w.contract || w.contract.weeksLeft > 0) return;
+    if (w.contract.grace === undefined) {
+      w.contract.grace = 2;
+      pushNews(`📄 Le contrat de ${w.ringName} a expiré : renégocie vite !`);
+    } else {
+      w.contract.grace -= 1;
+      if (w.contract.grace < 0) {
+        const toMarket = (w.morale ?? 80) < 70;
+        pushNews(toMarket ? `🚪 ${w.ringName} quitte la fédération (agent libre).` : `🚪 ${w.ringName} signe chez une fédération rivale.`);
+        releaseWrestler(w.id, toMarket);
+      }
+    }
+  });
+
+  // Marché vivant
+  if (state.freeAgents.length < 12 && Math.random() < 0.18) {
+    const fa = EX.generateFreeAgent();
+    state.freeAgents.push(fa);
+    pushNews(`🆕 Nouvel agent libre : ${fa.ringName} (${fa.style}).`);
+  }
+}
+
+// ----------------------------------------------- THÈMES, TUTORIEL, RÉGLAGES
+function ensureSettingsExtras() {
+  const form = document.querySelector("#settingsDialog form");
+  if (!form || document.getElementById("themeSelect")) return;
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `
+    <label>Thème
+      <select id="themeSelect">${Object.entries(THEMES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select>
+    </label>
+    <button class="secondary-btn full" type="button" id="replayTutorialBtn" style="margin-top:10px">Revoir le tutoriel</button>`;
+  form.insertBefore(wrap, form.querySelector("p"));
+  document.getElementById("themeSelect").onchange = e => { state.ui.theme = e.target.value; save(); };
+  document.getElementById("replayTutorialBtn").onclick = () => { document.getElementById("settingsDialog").close(); openTutorial(); };
+}
+
+const TUTORIAL = [
+  { t: "Bienvenue, booker !", p: "Tu diriges une fédération de catch. Tes décisions de booking font la réputation, l'argent et les histoires de ta compagnie." },
+  { t: "1 · Ton roster", p: "Charge l'univers de départ depuis l'accueil, ou crée tes catcheurs. Surveille leur moral, leur fatigue et leurs contrats." },
+  { t: "2 · Booker un show", p: "Dans Booking, ajoute des matchs à la main ou lance l'Auto-Book. L'Analyse du booker te prévient des erreurs (main event sans enjeu, catcheurs épuisés…)." },
+  { t: "3 · Storylines", p: "Dans Univers → Idées, l'app te propose des rivalités, des défis de titre, des trahisons et des blow-offs. Une rivalité chaude donne de meilleurs matchs." },
+  { t: "4 · Gestion", p: "Signe des sponsors, renégocie les contrats et réponds aux offres des rivales avant qu'elles ne te prennent tes stars." },
+  { t: "5 · Rapport de show", p: "Après chaque show, suis la soirée segment par segment : étoiles, chaleur du public, blessures et bilan financier." }
+];
+
+function openTutorial() {
+  let d = document.getElementById("tutorialDialog");
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "tutorialDialog";
+    d.innerHTML = `<div class="tuto"><div class="eyebrow" id="tutoStep"></div><h2 id="tutoTitle"></h2><p id="tutoText" class="muted"></p>
+      <div class="tuto-dots" id="tutoDots"></div>
+      <div class="rp-actions"><button class="secondary-btn" type="button" id="tutoSkip">Passer</button><button class="primary-btn" type="button" id="tutoNext">Suivant</button></div></div>`;
+    document.body.appendChild(d);
+  }
+  let i = 0;
+  const draw = () => {
+    const s = TUTORIAL[i];
+    document.getElementById("tutoStep").textContent = `ÉTAPE ${i + 1} / ${TUTORIAL.length}`;
+    document.getElementById("tutoTitle").textContent = s.t;
+    document.getElementById("tutoText").textContent = s.p;
+    document.getElementById("tutoDots").innerHTML = TUTORIAL.map((_, k) => `<i class="${k === i ? "on" : ""}"></i>`).join("");
+    document.getElementById("tutoNext").textContent = i === TUTORIAL.length - 1 ? "C'est parti !" : "Suivant";
+  };
+  const finish = () => { d.close(); if (!state.ui.tutorialDone) { state.ui.tutorialDone = true; save(); } };
+  document.getElementById("tutoNext").onclick = () => { if (i >= TUTORIAL.length - 1) finish(); else { i++; draw(); } };
+  document.getElementById("tutoSkip").onclick = finish;
+  draw();
+  if (!d.open) d.showModal();
+}
+
+// ------------------------------------------------------------ RENDU GLOBAL
+let _tutorialScheduled = false;
+function renderExtras() {
+  ensureExtrasState();
+  applyTheme();
+  ensureStoryTab();
+  ensureSettingsExtras();
+  const ts = document.getElementById("themeSelect");
+  if (ts) ts.value = state.ui.theme;
+  renderNews();
+  renderMgmtExtras();
+  if (!document.getElementById("utab-story").classList.contains("hidden")) renderStorylines();
+  if (!state.ui.tutorialDone && !_tutorialScheduled) {
+    _tutorialScheduled = true;
+    setTimeout(openTutorial, 400);
+  }
+}
+
+render();
