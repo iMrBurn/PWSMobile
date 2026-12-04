@@ -12,6 +12,18 @@
 - Export et import de sauvegarde JSON
 - Interface mobile et cache hors ligne via service worker
 
+## Nouveautés v9
+- **Booking intelligent** : Auto-Book (rivalités, titres, tag teams, main event), analyse du booker (alertes + notes estimées par segment)
+- **Idées de storylines** (Univers → Idées) : rivalités, défis de titre, trahisons, virages, blow-offs
+- **Rapport de show animé** segment par segment, avec bilan final
+- **Gestion** : sponsors, renégociation de contrats, offres de rivales, agents libres générés, actualités
+- Tutoriel, 4 thèmes, config Capacitor (Android/iOS)
+
+## Déploiement
+- **Web (PWA)** : GitHub Pages via `.github/workflows/pages.yml` (à chaque push sur `main`).
+- **Android** : `npm install && npm run cap:add:android`, ouvrir `android/` dans Android Studio — ou lancer le workflow « Android debug APK » (non testé) depuis l'onglet Actions.
+- **iOS** : nécessite un Mac avec Xcode : `npm install && npm run cap:add:ios && npx cap open ios`.
+
 ## Important
 Ce prototype doit être hébergé sur une adresse HTTPS pour que le service worker et l'installation PWA fonctionnent. Ouvrir simplement `index.html` depuis l'application Fichiers ne suffit pas pour activer le mode hors ligne/PWA.
 Les données sont stockées dans le navigateur de l'appareil. Effacer les données du site peut supprimer la sauvegarde : exporter régulièrement un JSON.

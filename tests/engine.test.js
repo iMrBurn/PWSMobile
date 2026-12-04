@@ -24,3 +24,61 @@ const y = mk("Y", { age: 22 }); for (let i = 0; i < 300; i++) E.weeklyProgressio
 const rv = { heat: 50, lastBookedWeek: 1 }; E.rivalryWeeklyDecay(rv, 6); assert(rv.heat < 50);
 assert(E.rivalryStage(90).id === "blowoff");
 console.log("OK", r.starsLabel, r.rating, "\n" + r.beats.map(b => b.t + "' " + b.text).join("\n"));
+
+// ---- Booking intelligent, storylines, gestion
+{
+  const rng2 = E.mulberry32(7);
+  const roster = [
+    mk("Alex", { alignment: "Face", style: "Technicien" }), mk("Vance", { alignment: "Heel", style: "Powerhouse", inRing: 78 }),
+    mk("Kaito", { alignment: "Face", style: "High-flyer", inRing: 86 }), mk("Korolev", { alignment: "Heel", style: "Brawler", inRing: 74 }),
+    mk("Jax", { alignment: "Face", style: "Brawler" }), mk("Croix", { alignment: "Heel", style: "Technicien" }),
+    mk("Hurt", { injuryWeeks: 3 }), mk("Coach", { role: "Road Agent", psychology: 92 })
+  ];
+  roster.forEach(w => { w.morale = 80; w.momentum = 50; });
+  const mts = [{ id: "1v1", prestigeBonus: 0, injuryRisk: 5 }, { id: "tag", prestigeBonus: 2, injuryRisk: 6 }, { id: "cage", prestigeBonus: 8, injuryRisk: 15 }];
+  const titles = [{ id: "T1", name: "World", prestige: 85, holderId: "Vance" }];
+  const rivalries = [{ id: "R1", w1: "Alex", w2: "Vance", heat: 90, titleId: "T1" }];
+  const teams = [{ id: "TM1", name: "Syndicate", members: ["Vance", "Korolev"] }];
+
+  const card = E.autoBookCard({ wrestlers: roster, rivalries, titles, teams, matchTypes: mts, maxSegments: 4 }, rng2);
+  assert(card.length >= 2 && card.length <= 4);
+  const ids = card.flatMap(s => [s.w1, s.w2, s.w3, s.w4]).filter(Boolean);
+  assert.strictEqual(new Set(ids).size, ids.length, "personne n'apparaît deux fois");
+  assert(!ids.includes("Hurt"), "les blessés ne sont pas bookés");
+  assert(!ids.includes("Coach"), "le road agent ne combat pas");
+  const me = card[card.length - 1];
+  assert.strictEqual(me.rivalryId, "R1", "blow-off en main event");
+  assert.strictEqual(me.matchType, "cage"); assert(me.duration >= 20);
+  assert(card.every(s => s.id && ["match", "promo"].includes(s.kind)));
+
+  const warns = E.analyzeCard({ card, wrestlers: roster, titles, rivalries, promises: [], week: 3 });
+  assert(Array.isArray(warns) && warns.length >= 1);
+  const bad = E.analyzeCard({ card: [{ kind: "match", matchType: "1v1", w1: "Alex", w2: "Jax", duration: 10, finish: "clean" }], wrestlers: roster, titles, rivalries: [], promises: [], week: 1 });
+  assert(bad.some(w => /main event/i.test(w.text)), "main event sans enjeu");
+  assert(bad.some(w => /même camp/.test(w.text)), "même camp");
+
+  const pv = E.previewSegment({ seg: card[0], wrestlers: roster, rivalries, titles, matchTypes: mts });
+  assert(pv.rating >= 15 && pv.stars >= 0);
+
+  const sg = E.suggestStorylines({ wrestlers: roster, rivalries: [], titles, teams: [{ name: "Syndicate", members: ["Vance", "Korolev"] }], week: 1 }, rng2);
+  assert(sg.length && sg.every(s => s.title && s.action && s.payload));
+  assert(sg.some(s => s.type === "new_rivalry"));
+  const blow = E.suggestStorylines({ wrestlers: roster, rivalries, titles, teams: [], week: 1 });
+  assert(blow.some(s => s.type === "blowoff"));
+  roster[1].morale = 40;
+  const tm = E.suggestStorylines({ wrestlers: roster, rivalries: [], titles: [], teams, week: 1 });
+  assert(tm.some(s => s.type === "betrayal"));
+
+  const offers = E.generateSponsorOffers(60, 1, rng2, ["Volt Energy"]);
+  assert(offers.length === 3 && offers.every(o => o.weeklyPay > 0 && o.name !== "Volt Energy"));
+  const w = mk("Z", { morale: 80 });
+  const ask = E.contractAsk(w, 26);
+  assert(ask > 0 && E.contractAsk(w, 52) < E.contractAsk(w, 12));
+  assert(E.negotiateContract(w, ask, 26, rng2).accepted);
+  assert(!E.negotiateContract(w, ask * 0.5, 26, rng2).accepted);
+  assert(!E.negotiateContract(mk("Q", { morale: 10 }), ask * 2, 26, rng2).accepted, "moral trop bas = refus");
+  const fa = E.generateFreeAgent(rng2); assert(fa.ringName && fa.askingPay > 0 && fa.inRing >= 40);
+  let got = 0; for (let i = 0; i < 200; i++) got += E.rivalPoachOffers({ wrestlers: [mk("P", { popularity: 70, contract: { weeksLeft: 3 } })], rivals: [{ name: "APEX", abbr: "APEX" }], offers: [], week: 1 }, rng2).length;
+  assert(got > 5 && got < 60, "offres rivales occasionnelles");
+  console.log("OK booking/storylines/gestion");
+}

@@ -20,6 +20,8 @@
     };
   }
 
+  // Compresse les notes hautes : 5 étoiles doivent rester exceptionnelles
+  const shape = raw => { const r = raw - 6; return r > 60 ? 60 + (r - 60) * 0.75 : r; };
   const pick = (arr, rng) => arr[Math.floor(rng() * arr.length)];
 
   // ---------------------------------------------------------------- TEXTES
@@ -197,8 +199,8 @@
 
     const rating = clamp(
       Math.round(
-        skill + extBonus + chem + (mt.prestigeBonus || 0) + synergy + align +
-          finishAdj + variance + magicBonus - gasPenalty - botchPenalty
+        shape(skill + extBonus + chem + (mt.prestigeBonus || 0) + synergy + align +
+          finishAdj + variance + magicBonus - gasPenalty - botchPenalty)
       ),
       15,
       100
@@ -322,7 +324,7 @@
     const rng = o.rng || Math.random;
     const ws = o.participants;
     const skill = avg(ws.map(w => (w.mic ?? 60) * 0.55 + (w.charisma ?? 60) * 0.45));
-    const rating = clamp(Math.round(skill + (o.bonus || 0) + (o.chemistry || 0) + alignmentBonus(ws) + Math.floor(rng() * 11) - 5), 15, 100);
+    const rating = clamp(Math.round(shape(skill + (o.bonus || 0) + (o.chemistry || 0) + alignmentBonus(ws) + Math.floor(rng() * 11) - 5)), 15, 100);
     const tier = rating >= 75 ? "great" : rating >= 55 ? "ok" : "bad";
     const a = ws[0].ringName;
     const text = pick(PROMO_LINES[tier], rng).replace("{a}", a) + (ws[1] ? ` ${ws[1].ringName} répond.` : "");
@@ -367,7 +369,342 @@
     return riv.heat;
   }
 
-  const api = { mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey };
+
+  // ================================================== BOOKING INTELLIGENT
+  const ovr = w => Math.round(((w.inRing ?? 65) + (w.psychology ?? 65) + (w.charisma ?? 65) + (w.mic ?? 65) + (w.stamina ?? 65)) / 5);
+  const uid = () =>
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : "id" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const healthy = w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent";
+  const sameRiv = (r, a, b) => (r.w1 === a && r.w2 === b) || (r.w1 === b && r.w2 === a);
+
+  /** Suggestions de storylines : rivalités naturelles, défis de titre, trahisons, blow-offs, changements d'alignement. */
+  function suggestStorylines(ctx, rng) {
+    rng = rng || Math.random;
+    const W = ctx.wrestlers.filter(healthy);
+    const byId = Object.fromEntries(ctx.wrestlers.map(w => [w.id, w]));
+    const out = [];
+
+    // 1. Rivalités naturelles Face vs Heel de niveau comparable
+    const rivs = [];
+    W.filter(w => w.alignment === "Face").forEach(f =>
+      W.filter(w => w.alignment === "Heel").forEach(h => {
+        if (ctx.rivalries.some(r => sameRiv(r, f.id, h.id))) return;
+        const diff = Math.abs(ovr(f) - ovr(h));
+        if (diff > 8) return;
+        rivs.push({
+          id: `riv_${f.id}_${h.id}`, type: "new_rivalry",
+          score: 60 - diff + Math.min(f.popularity || 40, h.popularity || 40) / 4,
+          title: `${f.ringName} vs ${h.ringName}`,
+          text: `Un favori du public face à un vilain de même niveau (${ovr(f)} / ${ovr(h)}) : le duel naturel pour lancer une storyline.`,
+          action: "Lancer la rivalité",
+          payload: { w1: f.id, w2: h.id, heat: 25 }
+        });
+      })
+    );
+    rivs.sort((a, b) => b.score - a.score).slice(0, 3).forEach(x => out.push(x));
+
+    // 2. Défis de titre
+    ctx.titles.forEach(t => {
+      const holder = byId[t.holderId];
+      if (!holder) return;
+      const c = W.filter(w => w.id !== t.holderId).sort((a, b) => (b.momentum ?? 50) + ovr(b) - ((a.momentum ?? 50) + ovr(a)))[0];
+      if (!c) return;
+      const existing = ctx.rivalries.find(r => sameRiv(r, c.id, holder.id));
+      if (existing && existing.titleId === t.id) return;
+      out.push({
+        id: `title_${t.id}_${c.id}`, type: "title_feud", score: 70 + (t.prestige || 50) / 5,
+        title: `${c.ringName} défie ${holder.ringName}`,
+        text: `${c.ringName} (OVR ${ovr(c)}, momentum ${c.momentum ?? 50}) est le prétendant logique à « ${t.name} ».`,
+        action: "Annoncer le défi",
+        payload: { w1: c.id, w2: holder.id, titleId: t.id, rivalryId: existing ? existing.id : "", heat: 35 }
+      });
+    });
+
+    // 3. Trahisons dans les équipes
+    (ctx.teams || []).forEach(tm => {
+      const ms = (tm.members || []).map(n => ctx.wrestlers.find(w => w.ringName === n)).filter(Boolean);
+      if (ms.length < 2) return;
+      const sorted = ms.slice(0, 2).sort((x, y) => (x.morale ?? 80) - (y.morale ?? 80));
+      const [a, b] = sorted;
+      const gap = Math.abs((a.popularity || 40) - (b.popularity || 40));
+      if ((a.morale ?? 80) < 65 || gap >= 15) {
+        out.push({
+          id: `betray_${tm.id || tm.name}_${a.id}`, type: "betrayal", score: 75,
+          title: `${a.ringName} trahit ${b.ringName}`,
+          text: `Moral bas ou jalousie dans « ${tm.name} » : ${a.ringName} peut se retourner contre son partenaire.`,
+          action: "Booker la trahison",
+          payload: { betrayerId: a.id, victimId: b.id, teamId: tm.id || "", teamName: tm.name, heat: 50 }
+        });
+      }
+    });
+
+    // 4. Blow-offs
+    ctx.rivalries.filter(r => r.heat >= 85).forEach(r => {
+      const a = byId[r.w1], b = byId[r.w2];
+      if (!a || !b) return;
+      out.push({
+        id: `blowoff_${r.id}`, type: "blowoff", score: 95,
+        title: `Blow-off : ${a.ringName} vs ${b.ringName}`,
+        text: "La rivalité est au sommet. Un match décisif en stipulation extrême conclura l'histoire.",
+        action: "Booker le blow-off", payload: { rivalryId: r.id }
+      });
+    });
+
+    // 5. Changements d'alignement
+    W.forEach(w => {
+      if (w.alignment === "Face" && (w.popularity || 40) < 48 && (w.mic || 0) + (w.charisma || 0) >= 150) {
+        out.push({
+          id: `turn_${w.id}`, type: "turn", score: 40, title: `${w.ringName} : virage Heel`,
+          text: "Populaire mais pas assez porteur en Face ; sa répartie au micro ferait un vilain redoutable.",
+          action: "Tourner Heel", payload: { id: w.id, alignment: "Heel" }
+        });
+      } else if (w.alignment === "Heel" && (w.popularity || 40) >= 72) {
+        out.push({
+          id: `turn_${w.id}`, type: "turn", score: 40, title: `${w.ringName} : virage Face`,
+          text: "Le public l'adore malgré son rôle de vilain : le moment est idéal pour un virage Face.",
+          action: "Tourner Face", payload: { id: w.id, alignment: "Face" }
+        });
+      }
+    });
+
+    return out.sort((a, b) => b.score - a.score).slice(0, 8);
+  }
+
+  /** Auto-booking : rivalités, titres, tag teams, remplissage, ordre de carte, main event. */
+  function autoBookCard(ctx, rng) {
+    rng = rng || Math.random;
+    const max = ctx.maxSegments || 5;
+    const mts = ctx.matchTypes || [];
+    const has = id => mts.some(m => m.id === id);
+    const agents = ctx.wrestlers
+      .filter(w => (w.injuryWeeks || 0) === 0 && (w.role === "Road Agent" || (w.psychology || 0) >= 80))
+      .sort((a, b) => (b.psychology || 0) - (a.psychology || 0));
+    const agentId = agents[0] ? agents[0].id : "";
+    const pool = ctx.wrestlers.filter(w => healthy(w) && (w.fatigue || 0) < 70);
+    const used = new Set();
+    const free = id => { const w = pool.find(x => x.id === id); return w && !used.has(id) ? w : null; };
+    const strength = w => ovr(w) + (w.momentum ?? 50) * 0.2;
+    const segs = [];
+    const mk = o => Object.assign({ id: uid(), kind: "match", matchType: "1v1", duration: 10, w1: "", w2: "", w3: "", w4: "", roadAgentId: agentId, winnerSide: "A", finish: "clean", titleId: "", rivalryId: "", importance: 0 }, o);
+
+    // Rivalités (les plus chaudes d'abord)
+    [...(ctx.rivalries || [])].sort((a, b) => b.heat - a.heat).forEach(r => {
+      if (segs.length >= max) return;
+      const a = free(r.w1), b = free(r.w2);
+      if (!a || !b) return;
+      used.add(a.id); used.add(b.id);
+      const stage = rivalryStage(r.heat);
+      const fav = strength(a) >= strength(b) ? "A" : "B";
+      if (stage.id === "blowoff") {
+        const type = has("cage") ? "cage" : has("hardcore") ? "hardcore" : "1v1";
+        segs.push(mk({ matchType: type, duration: 20, w1: a.id, w2: b.id, winnerSide: fav, titleId: r.titleId || "", rivalryId: r.id, importance: 90 + r.heat / 10 }));
+      } else if (stage.id === "cold") {
+        segs.push(mk({ kind: "promo", duration: 5, w1: a.id, w2: b.id, winnerSide: "A", finish: "promo", rivalryId: r.id, importance: 25 }));
+      } else {
+        const heelSide = a.alignment === "Heel" ? "A" : "B";
+        segs.push(mk({ duration: stage.id === "hot" ? 15 : 12, w1: a.id, w2: b.id, winnerSide: heelSide, finish: "distraction", titleId: r.titleId || "", rivalryId: r.id, importance: 60 + r.heat / 5 + (r.titleId ? 15 : 0) }));
+      }
+    });
+
+    // Défenses de titre
+    (ctx.titles || []).forEach(t => {
+      if (segs.length >= max || segs.some(s => s.titleId === t.id)) return;
+      const champ = free(t.holderId);
+      if (!champ) return;
+      const chal = pool.filter(w => !used.has(w.id) && w.id !== champ.id).sort((a, b) => strength(b) - strength(a))[0];
+      if (!chal) return;
+      used.add(champ.id); used.add(chal.id);
+      const champWins = rng() < 0.7;
+      segs.push(mk({ w1: champ.id, w2: chal.id, duration: 15, winnerSide: champWins ? "A" : "B", finish: champWins && champ.alignment === "Heel" ? "distraction" : "clean", titleId: t.id, importance: 55 + (t.prestige || 50) / 3 }));
+    });
+
+    // Tag teams
+    if (has("tag")) {
+      (ctx.teams || []).forEach(tm => {
+        if (segs.length >= max) return;
+        const ms = (tm.members || []).map(n => pool.find(w => w.ringName === n)).filter(w => w && !used.has(w.id));
+        if (ms.length < 2) return;
+        const opp = pool.filter(w => !used.has(w.id) && !ms.includes(w)).sort((a, b) => Math.abs(ovr(a) - ovr(ms[0])) - Math.abs(ovr(b) - ovr(ms[0]))).slice(0, 2);
+        if (opp.length < 2) return;
+        [ms[0], ms[1], opp[0], opp[1]].forEach(w => used.add(w.id));
+        segs.push(mk({ matchType: "tag", duration: 12, w1: ms[0].id, w3: ms[1].id, w2: opp[0].id, w4: opp[1].id, winnerSide: rng() < 0.6 ? "A" : "B", importance: 45 }));
+      });
+    }
+
+    // Remplissage : contraste Face/Heel, niveaux proches, un petit coup de pouce aux outsiders
+    while (segs.length < max) {
+      const rest = pool.filter(w => !used.has(w.id)).sort((a, b) => strength(b) - strength(a));
+      if (rest.length < 2) break;
+      const a = rest[0];
+      const b = rest.slice(1).sort((x, y) => (Math.abs(ovr(a) - ovr(x)) - (a.alignment !== x.alignment ? 4 : 0)) - (Math.abs(ovr(a) - ovr(y)) - (a.alignment !== y.alignment ? 4 : 0)))[0];
+      used.add(a.id); used.add(b.id);
+      const underdogPush = rng() < 0.35;
+      const aWins = underdogPush ? (a.momentum ?? 50) < (b.momentum ?? 50) : strength(a) >= strength(b);
+      const flyer = styleKey(a.style) === "flyer" || styleKey(b.style) === "flyer";
+      segs.push(mk({ duration: flyer ? 8 : 10, w1: a.id, w2: b.id, winnerSide: aWins ? "A" : "B", importance: 20 + (ovr(a) + ovr(b)) / 8 - (flyer ? 6 : 0) }));
+    }
+
+    segs.sort((x, y) => x.importance - y.importance);
+    if (segs.length) segs[segs.length - 1].duration = Math.max(segs[segs.length - 1].duration, 20);
+    segs.forEach(s => delete s.importance);
+    return segs;
+  }
+
+  /** Note estimée d'un segment (sans aléatoire). */
+  function previewSegment(ctx) {
+    const seg = ctx.seg;
+    const get = id => ctx.wrestlers.find(w => w.id === id);
+    const ids = seg.kind === "promo" ? [seg.w1, seg.w2] :
+      seg.matchType === "triple" ? [seg.w1, seg.w2, seg.w3] :
+      seg.matchType === "tag" ? [seg.w1, seg.w2, seg.w3, seg.w4] : [seg.w1, seg.w2];
+    const ws = ids.map(get).filter(Boolean);
+    if (!ws.length) return { rating: 0, stars: 0, starsLabel: "☆" };
+    const riv = (ctx.rivalries || []).find(r => r.id === seg.rivalryId);
+    const title = (ctx.titles || []).find(t => t.id === seg.titleId);
+    const mt = (ctx.matchTypes || []).find(m => m.id === seg.matchType);
+    let rating;
+    if (seg.kind === "promo") {
+      rating = avg(ws.map(w => (w.mic ?? 60) * 0.55 + (w.charisma ?? 60) * 0.45)) + alignmentBonus(ws);
+    } else {
+      rating = avg(ws.map(skillOf)) + styleSynergy(ws) + alignmentBonus(ws) + (mt ? mt.prestigeBonus || 0 : 0) +
+        (seg.finish === "dq" ? -6 : seg.finish === "distraction" ? -2 : 2) -
+        avg(ws.map(w => (w.fatigue || 0) * 0.12));
+    }
+    if (riv) rating += riv.heat * 0.08 + rivalryStage(riv.heat).bonus;
+    if (title) rating += (title.prestige || 50) * 0.1;
+    rating = clamp(Math.round(shape(rating)), 15, 100);
+    const stars = starsFromRating(rating);
+    return { rating, stars, starsLabel: starsLabel(stars) };
+  }
+
+  /** Analyse de la carte : alertes et conseils du booker. */
+  function analyzeCard(ctx) {
+    const card = ctx.card || [];
+    const out = [];
+    if (!card.length) return out;
+    const get = id => ctx.wrestlers.find(w => w.id === id);
+    const idsOf = s => [s.w1, s.w2, s.matchType === "triple" ? s.w3 : null, s.matchType === "tag" ? s.w3 : null, s.matchType === "tag" ? s.w4 : null].filter(Boolean);
+
+    const me = card[card.length - 1];
+    if (me.kind === "match" && !me.titleId && !me.rivalryId) out.push({ level: "warn", text: "Le main event n'a ni titre ni rivalité : peu d'enjeu pour le public." });
+    if (me.kind !== "match") out.push({ level: "warn", text: "Le main event est un angle, pas un match." });
+
+    const count = {};
+    card.forEach(s => idsOf(s).forEach(id => (count[id] = (count[id] || 0) + 1)));
+    Object.entries(count).forEach(([id, n]) => { if (n > 1 && get(id)) out.push({ level: "warn", text: `${get(id).ringName} apparaît dans ${n} segments.` }); });
+
+    const seen = new Set();
+    card.forEach(s => idsOf(s).forEach(id => {
+      const w = get(id);
+      if (w && (w.fatigue || 0) >= 60 && !seen.has(id)) { seen.add(id); out.push({ level: "warn", text: `${w.ringName} est épuisé (fatigue ${w.fatigue}) : risque de blessure et match moins bon.` }); }
+    }));
+
+    const total = card.reduce((a, s) => a + (s.duration || 0), 0);
+    if (total > 95) out.push({ level: "warn", text: `Show très long (${total} min) : le public risque de décrocher.` });
+    if (card.length < 3) out.push({ level: "tip", text: "Une carte de 3 à 5 segments donne un meilleur rythme." });
+    if ((ctx.titles || []).length && !card.some(s => s.titleId)) out.push({ level: "tip", text: "Aucun titre en jeu ce soir : une défense de ceinture donne du prestige." });
+
+    card.forEach(s => {
+      if (s.kind !== "match") return;
+      const ws = idsOf(s).map(get).filter(Boolean);
+      if (ws.length >= 2 && ws.every(w => w.alignment === ws[0].alignment) && ws[0].alignment !== "Tweener")
+        out.push({ level: "tip", text: `${ws.map(w => w.ringName).join(" / ")} : même camp (${ws[0].alignment}), le public sera partagé.` });
+    });
+
+    (ctx.rivalries || []).filter(r => r.heat >= 85 && !card.some(s => s.rivalryId === r.id)).forEach(r => {
+      const a = get(r.w1), b = get(r.w2);
+      if (a && b) out.push({ level: "tip", text: `${a.ringName} vs ${b.ringName} est mûr pour un blow-off.` });
+    });
+
+    (ctx.promises || []).filter(p => p.status === "active" && p.deadlineWeek - (ctx.week || 0) <= 1).forEach(p => {
+      const w = get(p.wrestlerId);
+      if (!w) return;
+      const inCard = card.some(s => idsOf(s).includes(p.wrestlerId));
+      const ok = p.type === "title_shot" ? card.some(s => s.titleId && idsOf(s).includes(p.wrestlerId)) :
+        p.type === "main_event" ? idsOf(me).includes(p.wrestlerId) : inCard;
+      if (!ok) out.push({ level: "warn", text: `Promesse à ${w.ringName} bientôt expirée : pense à la tenir sur ce show.` });
+    });
+
+    if (!out.length) out.push({ level: "good", text: "Carte équilibrée : rien à signaler." });
+    return out;
+  }
+
+  // =========================================================== GESTION
+  const SPONSORS = ["Volt Energy", "IronGrip Gear", "Nova Télécom", "Arena Burger", "Titan Fitness", "Pixel Games", "Aurora Hôtels", "Crimson Auto"];
+  const FIRST = ["Lucas", "Maël", "Noah", "Ilyès", "Théo", "Hugo", "Karim", "Sacha", "Jonas", "Axel", "Léa", "Inès", "Maya", "Nora", "Zoé", "Camille"];
+  const LAST = ["Bertrand", "Moreau", "Laurent", "Roux", "Fontaine", "Girard", "Lambert", "Mercier", "Chevalier", "Perrin", "Dumas", "Leclerc"];
+  const RING = ["Storm", "Viper", "Titan", "Raven", "Echo", "Rex", "Nyx", "Blaze", "Havoc", "Onyx", "Phantom", "Saber"];
+  const FINISHERS = ["Final Cut", "Black Out", "Dernier Round", "Sunset Driver", "Iron Bomb", "Eclipse"];
+
+  function generateSponsorOffers(rep, week, rng, exclude) {
+    rng = rng || Math.random;
+    const names = SPONSORS.filter(n => !(exclude || []).includes(n));
+    const count = rep >= 60 ? 3 : 2;
+    const out = [];
+    while (out.length < count && names.length) {
+      const name = names.splice(Math.floor(rng() * names.length), 1)[0];
+      const weeklyPay = Math.round((500 + rep * 60) * (0.8 + rng() * 0.5)) * 100;
+      out.push({ id: uid(), name, weeklyPay, weeks: pick([8, 12, 16, 24], rng), minRating: clamp(Math.round(45 + rep * 0.25 + rng() * 8), 45, 80), signBonus: weeklyPay, createdWeek: week });
+    }
+    return out;
+  }
+
+  function contractAsk(w, weeks) {
+    const base = clamp(ovr(w) * 0.6 + (w.popularity || 40) * 0.4 - 35, 5, 80);
+    let ask = base * base * 250;
+    const morale = w.morale ?? 80;
+    if (morale < 60) ask *= 1.15; else if (morale >= 80) ask *= 0.95;
+    ask *= weeks >= 52 ? 0.9 : weeks >= 26 ? 0.95 : 1;
+    return Math.round(ask / 100) * 100;
+  }
+
+  function negotiateContract(w, offerPay, weeks, rng) {
+    rng = rng || Math.random;
+    const ask = contractAsk(w, weeks);
+    const morale = w.morale ?? 80;
+    if (morale < 30) return { accepted: false, ask, reason: `${w.ringName} refuse de négocier : trop de rancœur.` };
+    const ratio = offerPay / ask;
+    if (ratio >= 1) return { accepted: true, ask };
+    if (ratio >= 0.9 && rng() < 0.5 + (morale - 60) / 200) return { accepted: true, ask };
+    return { accepted: false, ask, reason: `${w.ringName} trouve l'offre insuffisante (il demande ${ask / 100} €/sem.).` };
+  }
+
+  function generateFreeAgent(rng) {
+    rng = rng || Math.random;
+    const style = pick(["Technicien", "Powerhouse", "High-flyer", "Brawler"], rng);
+    const base = 55 + Math.floor(rng() * 28);
+    const r = () => clamp(base + Math.floor(rng() * 13) - 6, 40, 92);
+    const w = {
+      ringName: `${pick(RING, rng)} ${pick(LAST, rng)}`, realName: `${pick(FIRST, rng)} ${pick(LAST, rng)}`,
+      gimmick: "Nouveau talent", finisher: pick(FINISHERS, rng), age: 20 + Math.floor(rng() * 22),
+      alignment: rng() < 0.55 ? "Face" : "Heel", style, role: "Wrestler",
+      inRing: r(), psychology: r(), charisma: r(), mic: r(), stamina: r(), popularity: clamp(base - 15 + Math.floor(rng() * 20), 20, 80), morale: 80
+    };
+    w.askingPay = contractAsk(w, 26);
+    return w;
+  }
+
+  /** Offres de rivales sur des talents populaires dont le contrat touche à sa fin. */
+  function rivalPoachOffers(ctx, rng) {
+    rng = rng || Math.random;
+    const out = [];
+    const rivals = ctx.rivals || [];
+    if (!rivals.length) return out;
+    ctx.wrestlers.forEach(w => {
+      const wl = w.contract ? w.contract.weeksLeft : 99;
+      if (wl > 6 || wl < 1 || (w.popularity || 40) < 55) return;
+      if ((ctx.offers || []).some(o => o.wrestlerId === w.id)) return;
+      if (rng() < 0.12) {
+        const rv = pick(rivals, rng);
+        out.push({ id: uid(), wrestlerId: w.id, rivalName: rv.name, rivalAbbr: rv.abbr, pay: Math.round(contractAsk(w, 26) * 1.15 / 100) * 100, expiresWeek: (ctx.week || 0) + 2 });
+      }
+    });
+    return out;
+  }
+
+  const api = { mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PWSEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

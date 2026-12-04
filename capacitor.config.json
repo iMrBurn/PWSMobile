@@ -1,0 +1,7 @@
+{
+  "appId": "com.imrburn.pwsmobile",
+  "appName": "PWS Mobile",
+  "webDir": "www",
+  "backgroundColor": "#101014",
+  "ios": { "contentInset": "always" }
+}
