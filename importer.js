@@ -375,7 +375,8 @@
   // tblFed (fédérations) + tblContract (qui est sous contrat où) + tblBelt (titres) + tblInfo (date de départ)
   const isTEW = db => !!(db.tables.tblWorker && db.tables.tblWorkerSkill && db.tables.tblFed && db.tables.tblContract);
 
-  const tewEligible = w => w.Retired !== true && w.Dead !== true && w.NonWrestler !== true && w.LeftBusiness !== true && (w.Position_Wrestler === true || w.Position_Roadagent === true);
+  const yes = v => v === true || v === 1 || v === "1";
+  const tewEligible = w => !yes(w.Retired) && !yes(w.Dead) && !yes(w.NonWrestler) && !yes(w.LeftBusiness) && (yes(w.Position_Wrestler) || yes(w.Position_Roadagent));
 
   function tewFeds(db) {
     const workers = new Map(db.tables.tblWorker.rows.map(w => [w.UID, w]));
@@ -427,8 +428,8 @@
         ringName: String(w.Shortname || w.Name || "").trim() || String(w.Name),
         realName: String(w.Name || "").trim(),
         gimmick: "", finisher: "Finisher", age,
-        alignment: ct && ct.Face === false ? "Heel" : "Face",
-        style, role: w.Position_Roadagent === true && w.Position_Wrestler !== true ? "Road Agent" : "Wrestler",
+        alignment: ct && (ct.Face === false || ct.Face === 0) ? "Heel" : "Face",
+        style, role: yes(w.Position_Roadagent) && !yes(w.Position_Wrestler) ? "Road Agent" : "Wrestler",
         inRing, psychology: c100(mean([g("Psych"), g("Sell")].filter(Number.isFinite)) || inRing * 0.9),
         charisma: c100(mean([g("Charisma"), g("Star")].filter(Number.isFinite)) || 60),
         mic: c100(g("Mic") || 50), stamina: c100(mean([g("Stamina"), g("Athletic")].filter(Number.isFinite)) || 65),
@@ -471,7 +472,7 @@
 
     const workerByUid = new Map(T.tblWorker.rows.map(w => [w.UID, w]));
     const titles = (T.tblBelt ? T.tblBelt.rows : [])
-      .filter(b => b.Active === true && String(b.Fed) === String(cfg.fedId) && !(num(b.Holder2) > 0) && String(b.Name || "").trim())
+      .filter(b => yes(b.Active) && String(b.Fed) === String(cfg.fedId) && !(num(b.Holder2) > 0) && String(b.Name || "").trim())
       .slice(0, 8).map(b => {
         const h = workerByUid.get(b.Holder1);
         const hn = h ? String(h.Shortname || h.Name) : "";
