@@ -842,9 +842,15 @@ function renderBooking() {
           <strong>${escapeHTML(formatSegmentTitle(seg))}</strong>
           <small>${seg.duration} min · ${escapeHTML(seg.finish)} ${ra ? `· Agent : ${escapeHTML(ra.ringName)}` : ""} ${titleObj ? `· 🏆 ${escapeHTML(titleObj.name)}` : ""}</small>
         </div>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <button class="icon-btn up-seg" ${idx === 0 ? "disabled" : ""} aria-label="Monter">▲</button>
+          <button class="icon-btn dn-seg" ${idx === card.length - 1 ? "disabled" : ""} aria-label="Descendre">▼</button>
+        </div>
         <button class="icon-btn del-seg">×</button>
       `;
       el.querySelector(".del-seg").onclick = () => { show.card.splice(idx, 1); save(); renderBooking(); };
+      el.querySelector(".up-seg").onclick = () => { if (idx > 0) { [show.card[idx - 1], show.card[idx]] = [show.card[idx], show.card[idx - 1]]; save(); renderBooking(); } };
+      el.querySelector(".dn-seg").onclick = () => { if (idx < show.card.length - 1) { [show.card[idx + 1], show.card[idx]] = [show.card[idx], show.card[idx + 1]]; save(); renderBooking(); } };
       list.appendChild(el);
     });
   }
@@ -977,6 +983,25 @@ document.getElementById("multiAuto").onclick = () => {
   multiPick = segAvailable().slice(0, Math.min(cfg.max, segAvailable().length)).map(w => w.id);
   renderMulti();
 };
+function segDraft() {
+  const f = new FormData(document.getElementById("segmentForm"));
+  const seg = { kind: f.get("kind"), matchType: f.get("matchType"), duration: +f.get("duration"), w1: f.get("w1"), w2: f.get("w2"), w3: f.get("w3"), w4: f.get("w4"), finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId") };
+  const mt = state.matchTypes.find(m => m.id === seg.matchType);
+  if (seg.kind === "match" && PWSEngine.layoutOf(mt) === "multi") seg.pids = multiPick.slice();
+  return seg;
+}
+function updateSegPreview() {
+  let el = document.getElementById("segPreview");
+  if (!el) { el = document.createElement("div"); el.id = "segPreview"; el.className = "insight"; const btn = document.querySelector("#segmentForm button[type=submit]"); btn.before(el); }
+  const seg = segDraft();
+  const ids = PWSEngine.segIds(seg, state.matchTypes);
+  if (!ids.length || (seg.kind === "match" && new Set(ids).size < 2)) { el.textContent = "Note estimée : —"; return; }
+  const p = PWSEngine.previewSegment({ seg, wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, matchTypes: state.matchTypes });
+  const bonus = (typeof relationBonus === "function" && seg.kind === "match" ? relationBonus(PWSEngine.segSides(seg, state.matchTypes.find(m => m.id === seg.matchType))) : 0);
+  el.innerHTML = `Note estimée : <strong class="stars">${p.starsLabel}</strong> (${p.rating}/100)${bonus ? ` · relations ${bonus > 0 ? "+" : ""}${bonus}` : ""}`;
+}
+["change", "input", "click"].forEach(ev => document.getElementById("segmentForm").addEventListener(ev, () => setTimeout(updateSegPreview, 0)));
+
 document.getElementById("multiClear").onclick = () => { multiPick = []; renderMulti(); };
 
 document.getElementById("addSegmentBtn").onclick = () => {
@@ -1010,6 +1035,7 @@ document.getElementById("addSegmentBtn").onclick = () => {
   multiPick = [];
   refreshSegType();
   document.getElementById("segmentDialog").showModal();
+  updateSegPreview();
 };
 
 document.getElementById("segmentForm").addEventListener("submit", e => {

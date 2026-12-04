@@ -626,6 +626,21 @@ function renderMgmtExtras() {
 function extrasWeeklyTick() {
   ensureExtrasState();
   if (typeof lifeWeeklyTick === "function") lifeWeeklyTick();
+  {
+    // pression du diffuseur : audience / qualité des shows TV
+    const tv = getActiveBroadcaster();
+    const recent = (state.tvHistory || []).filter(h => h.type === "TV").slice(-4);
+    if (tv && tv.id !== "yt" && recent.length >= 4) {
+      const avgR = recent.reduce((a, h) => a + h.rating, 0) / recent.length;
+      const need = 35 + ((tv.reach || 1) - 0.9) * 25;
+      const pr = state.promotion;
+      if (avgR < need - 5) {
+        pr.tvStrikes = (pr.tvStrikes || 0) + 1;
+        pushNews(`📺 ${tv.name} s'inquiète de la qualité de vos shows (${Math.round(avgR)}/100, ${Math.round(need)} attendus) — avertissement ${pr.tvStrikes}/4.`);
+        if (pr.tvStrikes >= 4) { pr.broadcasterId = "yt"; pr.tvStrikes = 0; pushNews(`❌ ${tv.name} rompt le contrat TV. Retour sur la plateforme gratuite.`); }
+      } else if (pr.tvStrikes) pr.tvStrikes = Math.max(0, pr.tvStrikes - 1);
+    }
+  }
   state.arcs.filter(a => a.status === "active").forEach(a => {
     const ids = [a.w1, a.w2, EX.ARC_TYPES[a.type].tag ? a.w3 : "", EX.ARC_TYPES[a.type].tag ? a.w4 : ""].filter(Boolean);
     if (!ids.every(id => state.wrestlers.some(w => w.id === id))) { a.status = "dropped"; pushNews(`📖 Arc annulé (un participant a quitté la compagnie) : ${a.name}.`); }

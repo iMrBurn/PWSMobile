@@ -106,3 +106,31 @@ console.log("OK", r.starsLabel, r.rating, "\n" + r.beats.map(b => b.t + "' " + b
   assert.deepStrictEqual(E.segSides({ kind: "match", w1: "a", w2: "b", w3: "c", w4: "d" }, tagT), [["a", "c"], ["b", "d"]], "tag variants = 2v2");
   console.log("OK matchs multi-participants");
 }
+
+// --- économie
+{
+  const E = require("../engine.js");
+  const stars = Array.from({ length: 6 }, (_, i) => ({ id: "s" + i, popularity: 80 }));
+  const nobodies = Array.from({ length: 6 }, (_, i) => ({ id: "n" + i, popularity: 25 }));
+  const big = E.showEconomy({ type: "PPV", reputation: 90, rating: 80, capacity: 30000, ticketPrice: 100, participants: stars, broadcaster: { reach: 1.8 } });
+  const small = E.showEconomy({ type: "PPV", reputation: 30, rating: 60, capacity: 3000, ticketPrice: 30, participants: nobodies, broadcaster: { reach: 1 } });
+  assert(big.ppvBuys > small.ppvBuys * 10, "gros PPV >> petit PPV");
+  assert(big.attendance <= 30000 && big.attendance > 20000, "salle pleine");
+  assert(big.viewers < 20, "audience TV plausible");
+  const tvShow = E.showEconomy({ type: "TV", reputation: 90, rating: 75, capacity: 15000, ticketPrice: 60, participants: stars, broadcaster: { reach: 1.8 } });
+  assert(tvShow.viewers > 1 && tvShow.viewers < 8, "audience hebdo ~ quelques millions : " + tvShow.viewers);
+  assert.strictEqual(tvShow.ppvBuys, 0);
+  console.log("OK économie");
+}
+// --- arcs
+{
+  const E = require("../engine.js");
+  const arc = E.newArc("title_chase", { w1: "a", w2: "b", titleId: "T" });
+  const ctx = { wrestlers: [{ id: "a", alignment: "Face" }, { id: "b", alignment: "Heel" }], matchTypes: [{ id: "1v1" }] };
+  let n = 0;
+  while (arc.status === "active") { const s = E.arcStepSeg(arc, ctx); assert(s && s.arcId === arc.id); E.arcAdvance(arc); n++; }
+  assert.strictEqual(n, 5, "5 étapes");
+  const tt = E.autoBookCard({ wrestlers: Array.from({ length: 10 }, (_, i) => ({ id: "w" + i, ringName: "W" + i, inRing: 70, psychology: 70, charisma: 70, mic: 70, stamina: 70, alignment: i % 2 ? "Face" : "Heel" })), rivalries: [], titles: [{ id: "TT", name: "Tag", tag: true, holderId: "w0", holder2Id: "w1", prestige: 40 }], teams: [], matchTypes: [{ id: "1v1" }, { id: "tag", layout: "tag" }], maxSegments: 4 }, () => 0.1);
+  assert(tt.some(s => s.titleId === "TT" && s.matchType === "tag"), "défense du titre par équipes bookée");
+  console.log("OK arcs & titres tag");
+}
