@@ -11,6 +11,7 @@ function ensureExtrasState() {
   if (!Array.isArray(state.sponsors)) state.sponsors = [];
   if (!Array.isArray(state.sponsorOffers)) state.sponsorOffers = [];
   if (!Array.isArray(state.poachOffers)) state.poachOffers = [];
+  if (!Array.isArray(state.requests)) state.requests = [];
   if (state.lastShowRating === undefined) state.lastShowRating = null;
   if (!state.sponsorOffers.length && state.sponsors.length < 3) {
     state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name));
@@ -407,6 +408,19 @@ function renderMgmtExtras() {
 
   box.innerHTML = `
     <div class="panel">
+      <h3>Importer une base PWS / TEW</h3>
+      <p class="muted">Pro Wrestling Sim : fichier <strong>.db</strong> (dossier Worlds). TEW : fichier <strong>.mdb</strong> créé par « Create MDB File » (non protégé). JSON et CSV acceptés.</p>
+      <label class="file-label">Choisir un fichier<input type="file" id="importerFile"></label>
+    </div>
+
+    ${state.requests.length ? `<div class="panel"><h3>Demandes des talents</h3>${state.requests.map(r => `
+      <div class="item-card" style="padding:10px 13px;margin-bottom:8px">
+        <div class="card-main"><strong>${escapeHTML(requestText(r))}</strong><small>Réponse avant la sem. ${r.expiresWeek} · échéance ${r.deadlineWeek}</small></div>
+        <button class="primary-btn rq-yes" data-id="${r.id}">Promettre</button>
+        <button class="icon-btn rq-no" data-id="${r.id}">×</button>
+      </div>`).join("")}</div>` : ""}
+
+    <div class="panel">
       <h3>Sponsors <small class="muted">· ${euro(sponsorIncome)} / sem.</small></h3>
       ${state.sponsors.length ? state.sponsors.map(s => `
         <div class="item-card" style="padding:10px 13px;margin-bottom:8px">
@@ -439,6 +453,10 @@ function renderMgmtExtras() {
         </div>`).join("") : `<div class="empty-card">Aucun contrat à gérer.</div>`}
     </div>`;
 
+  const imp = document.getElementById("importerFile");
+  if (imp) imp.onchange = e => { if (e.target.files[0] && typeof openImporter === "function") openImporter(e.target.files[0]); e.target.value = ""; };
+  box.querySelectorAll(".rq-yes").forEach(b => (b.onclick = () => answerRequest(b.dataset.id, true)));
+  box.querySelectorAll(".rq-no").forEach(b => (b.onclick = () => answerRequest(b.dataset.id, false)));
   box.querySelectorAll(".sp-cancel").forEach(b => (b.onclick = () => {
     const s = state.sponsors.find(x => x.id === b.dataset.id);
     if (s && confirm(`Rompre le contrat avec ${s.name} ? (pénalité : 2 semaines de revenus)`)) {
@@ -526,6 +544,8 @@ function extrasWeeklyTick() {
     }
   });
 
+  requestsWeeklyTick();
+
   // Marché vivant
   if (state.freeAgents.length < 12 && Math.random() < 0.18) {
     const fa = EX.generateFreeAgent();
@@ -584,12 +604,105 @@ function openTutorial() {
   if (!d.open) d.showModal();
 }
 
+// ------------------------------------------------ DEMANDES & ÉVÉNEMENTS
+function requestText(r) {
+  const w = wName(r.wrestlerId), t = r.targetId ? wName(r.targetId) : "";
+  const title = state.titles.find(x => x.id === r.titleId);
+  return {
+    match_vs: `${w} demande un match contre ${t}.`,
+    beat: `${w} veut battre ${t} pour lui rabattre le caquet.`,
+    push: `${w} réclame un push : il veut monter en puissance.`,
+    title_shot: `${w} exige un match pour ${title ? title.name : "un titre"}.`,
+    title_win: `${w} veut remporter un titre.`
+  }[r.type] || `${w} a une demande.`;
+}
+
+function generateRequest() {
+  if (state.requests.length >= 3) return;
+  const busy = new Set([...state.requests.map(r => r.wrestlerId), ...state.promises.filter(p => p.status === "active").map(p => p.wrestlerId)]);
+  const cands = state.wrestlers.filter(w => w.role !== "Road Agent" && (w.injuryWeeks || 0) === 0 && !busy.has(w.id));
+  if (cands.length < 2) return;
+  const w = cands[Math.floor(Math.random() * cands.length)];
+  const types = ["match_vs", "beat", "push"];
+  if (state.titles.length) types.push("title_shot", "title_win");
+  const type = types[Math.floor(Math.random() * types.length)];
+  const others = state.wrestlers.filter(x => x.id !== w.id && x.role !== "Road Agent");
+  const target = others[Math.floor(Math.random() * others.length)];
+  const title = state.titles[Math.floor(Math.random() * state.titles.length)];
+  const req = { id: crypto.randomUUID(), wrestlerId: w.id, type, targetId: ["match_vs", "beat"].includes(type) ? target.id : "", titleId: ["title_shot", "title_win"].includes(type) && title ? title.id : "", expiresWeek: state.week + 3, deadlineWeek: state.week + 8 };
+  state.requests.push(req);
+  pushNews(`🗣 ${requestText(req)}`);
+}
+
+const RANDOM_EVENTS = [
+  () => { const w = pickHealthy(); if (!w) return null; w.injuryWeeks = 2; return `🏥 ${w.ringName} se blesse à l'entraînement (2 sem.).`; },
+  () => { const w = pickHealthy(); if (!w) return null; w.popularity = Math.min(100, w.popularity + 4); w.momentum = Math.min(100, (w.momentum ?? 50) + 10); return `📱 Un moment de ${w.ringName} devient viral : popularité +4.`; },
+  () => { const a = pickHealthy(), b = pickHealthy(); if (!a || !b || a.id === b.id) return null; a.morale = Math.max(5, a.morale - 8); b.morale = Math.max(5, b.morale - 8); const k = [a.id, b.id].sort().join("_"); state.chemistry[k] = (state.chemistry[k] ?? 0) - 4; return `💢 Clash créatif entre ${a.ringName} et ${b.ringName} : moral en baisse, alchimie dégradée.`; },
+  () => { const w = pickHealthy(); if (!w) return null; addFinanceEntry(`Apparition médiatique : ${w.ringName}`, 500000); w.popularity = Math.min(100, w.popularity + 2); return `🎬 ${w.ringName} fait une apparition télé : +${euro(500000)} et un peu de notoriété.`; },
+  () => { state.promotion.reputation = Math.max(1, state.promotion.reputation - 2); const w = pickHealthy(); if (w) w.momentum = Math.max(0, (w.momentum ?? 50) - 8); return `📉 Polémique sur les réseaux autour de ${w ? w.ringName : "la fédération"} : réputation −2.`; },
+  () => { const w = state.wrestlers.find(x => x.alignment === "Face" && x.charisma >= 75); if (!w) return null; w.popularity = Math.min(100, w.popularity + 2); return `❤️ ${w.ringName} est élu fan favori de la semaine.`; },
+  () => { const w = state.wrestlers.find(x => (x.contract?.weeksLeft ?? 99) <= 10 && x.morale > 30); if (!w) return null; w.morale = Math.max(5, w.morale - 10); return `📄 ${w.ringName} s'agace de son contrat et réclame une renégociation.`; },
+  () => { const bonus = Math.round((300 + state.promotion.reputation * 20)) * 100; addFinanceEntry("Sponsor surprise (don exceptionnel)", bonus); return `💶 Un sponsor offre une prime exceptionnelle : +${euro(bonus)}.`; }
+];
+function pickHealthy() {
+  const c = state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0 && w.role !== "Road Agent");
+  return c.length ? c[Math.floor(Math.random() * c.length)] : null;
+}
+
+function requestsWeeklyTick() {
+  state.requests.filter(r => r.expiresWeek < state.week).forEach(r => {
+    const w = state.wrestlers.find(x => x.id === r.wrestlerId);
+    if (w) { w.morale = Math.max(5, w.morale - 6); pushNews(`😠 ${w.ringName} est frustré : sa demande est restée sans réponse.`); }
+  });
+  state.requests = state.requests.filter(r => r.expiresWeek >= state.week && state.wrestlers.some(w => w.id === r.wrestlerId));
+  if (Math.random() < 0.3) generateRequest();
+  state.promises.forEach(p => {
+    if (p.status === "active" && p.type === "push") {
+      const w = state.wrestlers.find(x => x.id === p.wrestlerId);
+      if (w && (w.momentum ?? 50) >= 70) { p.status = "kept"; w.morale = Math.min(100, w.morale + 15); pushNews(`✅ Promesse tenue : ${w.ringName} a son push.`); }
+    }
+  });
+  if (Math.random() < 0.3) {
+    const ev = RANDOM_EVENTS[Math.floor(Math.random() * RANDOM_EVENTS.length)]();
+    if (ev) pushNews(ev);
+  }
+}
+
+function answerRequest(id, accept) {
+  const r = state.requests.find(x => x.id === id);
+  if (!r) return;
+  const w = state.wrestlers.find(x => x.id === r.wrestlerId);
+  if (accept) {
+    state.promises.push({ id: crypto.randomUUID(), wrestlerId: r.wrestlerId, type: r.type, targetId: r.targetId, titleId: r.titleId, status: "active", deadlineWeek: r.deadlineWeek, progress: 0 });
+    if (w) w.morale = Math.min(100, w.morale + 3);
+    pushNews(`🤝 Promesse faite à ${w ? w.ringName : "un talent"} : ${requestText(r)}`);
+  } else if (w) {
+    w.morale = Math.max(5, w.morale - 4);
+  }
+  state.requests = state.requests.filter(x => x.id !== id);
+  save();
+}
+
+function ensureAngleUI() {
+  const kind = document.getElementById("segKind");
+  if (!kind || kind._angleBound) return;
+  kind._angleBound = true;
+  const row = document.getElementById("segAngleRow");
+  const upd = () => row.classList.toggle("hidden", kind.value !== "angle");
+  kind.addEventListener("change", upd);
+  document.getElementById("addSegmentBtn").addEventListener("click", () => {
+    document.getElementById("segAngle").innerHTML = state.angleTemplates.map(t => `<option value="${t.id}">${escapeHTML(t.name)}</option>`).join("");
+    upd();
+  });
+}
+
 // ------------------------------------------------------------ RENDU GLOBAL
 let _tutorialScheduled = false;
 function renderExtras() {
   ensureExtrasState();
   applyTheme();
   ensureStoryTab();
+  ensureAngleUI();
   ensureSettingsExtras();
   const ts = document.getElementById("themeSelect");
   if (ts) ts.value = state.ui.theme;

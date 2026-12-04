@@ -250,3 +250,11 @@ dialog form{margin:0}
 :root[data-theme]:not([data-theme="arene"]) .hero{background:linear-gradient(135deg,color-mix(in srgb,var(--red) 30%,var(--bg)),var(--panel) 65%,var(--panel2));border-color:color-mix(in srgb,var(--red) 40%,var(--line))}
 :root[data-theme]:not([data-theme="arene"]) .tab.active,:root[data-theme]:not([data-theme="arene"]) .pbp summary{color:var(--red)}
 :root[data-theme]:not([data-theme="arene"]) .pill-btn{background:var(--panel2);border-color:var(--red);color:var(--red)}
+
+/* Import */
+.imp-table{width:100%;border-collapse:collapse;font-size:12px;margin:8px 0}
+.imp-table th,.imp-table td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}
+.imp-table th{color:var(--muted);font-size:10px;letter-spacing:1px;text-transform:uppercase}
+.imp-schema{white-space:pre-wrap;font-size:11px;background:var(--panel2);padding:10px;border-radius:10px;max-height:240px;overflow:auto;user-select:text}
+.rp-stage label{display:block;margin:10px 0;font-size:12px;color:#c5c5ce}
+.rp-stage select,.rp-stage input{margin-top:6px;width:100%}

@@ -347,12 +347,14 @@
             <option value="match">Match (voir stipulation)</option>
             <option value="promo">Angle : Promo Micro</option>
             <option value="brawl">Angle : Attaque / Bagarre</option>
+            <option value="angle">Angle : Template (promo, contrat, embuscade…)</option>
           </select>
         </label>
         <label>Stipulation / Format
           <select name="matchType" id="segMatchType"></select>
         </label>
       </div>
+      <label id="segAngleRow" class="hidden">Template d'angle<select name="angleId" id="segAngle"></select></label>
       <div class="two-col">
         <label>Catcheur / Équipe A<select name="w1" id="segW1"></select></label>
         <label>Catcheur / Équipe B<select name="w2" id="segW2"></select></label>
@@ -488,7 +490,9 @@
 
   <script src="database.js"></script>
   <script src="engine.js"></script>
+  <script src="importer.js"></script>
   <script src="app.js"></script>
   <script src="extras.js"></script>
+  <script src="importer-ui.js"></script>
 </body>
 </html>
