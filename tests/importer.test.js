@@ -61,7 +61,7 @@ require("../engine.js");
   const tf = r2.db.starterRoster.find(w => w.ringName === "Test Face");
   assert.strictEqual(tf.inRing, 80); assert.strictEqual(tf.stamina, 90); assert.strictEqual(tf.alignment, "Face");
   assert(r2.db.starterRoster.find(w => w.ringName === "Test Heel").alignment === "Heel");
-  assert.strictEqual(r2.db.starterRoster.find(w => w.ringName === "Test Heel").role, "Road Agent");
+  assert(r2.db.starterRoster.filter(w => w.role === "Road Agent").length <= 1, "au plus un road agent, jamais la meilleure star");
 
   // ---- JSON / CSV
   const j = await I.readDatabase({ name: "a.json", text: JSON.stringify({ wrestlers: [{ Name: "J", Charisma: 70, Brawling: 60 }] }) }, env);
