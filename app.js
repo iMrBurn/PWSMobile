@@ -110,6 +110,9 @@ function load() {
     }
     if (!merged.matchTypes?.length && typeof DEFAULT_DATABASE !== "undefined") {
       merged.matchTypes = structuredClone(DEFAULT_DATABASE.matchTypes);
+    } else if (typeof DEFAULT_DATABASE !== "undefined") {
+      // nouveaux types de matchs ajoutés par les mises à jour
+      DEFAULT_DATABASE.matchTypes.forEach(m => { if (!merged.matchTypes.some(x => x.id === m.id)) merged.matchTypes.push(structuredClone(m)); });
     }
     if (!Array.isArray(merged.teams)) merged.teams = [];
     if (!Array.isArray(merged.angleTemplates)) {
@@ -224,6 +227,7 @@ function syncRecurringShows() {
             capacity: rule.capacity || 3000,
             ticketPrice: rule.ticketPrice || 35,
             image: "",
+            pic: rule.pic || "",
             status: "Programmé",
             card: [],
             result: null
@@ -448,10 +452,10 @@ function renderRoster() {
 
   const heldTitlesMap = {};
   state.titles.forEach(t => {
-    if (t.holderId) {
-      heldTitlesMap[t.holderId] = heldTitlesMap[t.holderId] || [];
-      heldTitlesMap[t.holderId].push(t.name);
-    }
+    titleHolderIds(t).forEach(hid => {
+      heldTitlesMap[hid] = heldTitlesMap[hid] || [];
+      heldTitlesMap[hid].push(t.name);
+    });
   });
 
   const rows = state.wrestlers.filter(w => {
@@ -498,7 +502,7 @@ function openWrestlerDetail(id) {
   const w = state.wrestlers.find(x => x.id === id);
   if (!w) return;
   const dlg = document.getElementById("wrestlerDetailDialog");
-  const held = state.titles.filter(t => t.holderId === w.id).map(t => t.name).join(", ") || "Aucun";
+  const held = state.titles.filter(t => titleHolderIds(t).includes(w.id)).map(t => t.name).join(", ") || "Aucun";
   const nextAlign = w.alignment === "Face" ? "Heel" : w.alignment === "Heel" ? "Tweener" : "Face";
 
   document.getElementById("wrestlerDetailContent").innerHTML = `
@@ -557,7 +561,7 @@ function openWrestlerDetail(id) {
   document.getElementById("editWrestlerBtn").onclick = () => { dlg.close(); openWrestlerForm(w); };
   document.getElementById("releaseWrestlerBtn").onclick = () => {
     if (confirm(`Libérer ${w.ringName} ? Il rejoindra les Agents Libres.`)) {
-      state.titles.forEach(t => { if (t.holderId === w.id) t.holderId = ""; });
+      state.titles.forEach(t => { if (t.holderId === w.id) t.holderId = ""; if (t.holder2Id === w.id) t.holder2Id = ""; });
       state.freeAgents.unshift({ ...w, askingPay: w.contract?.pay || 200000 });
       state.wrestlers = state.wrestlers.filter(x => x.id !== w.id);
       dlg.close(); save();
@@ -658,7 +662,7 @@ function renderShows() {
       ? `<div class="rating">${s.result?.rating || "-"}<small>/100</small></div>`
       : `<button class="primary-btn book-btn">Booker</button>`;
     el.innerHTML = `
-      ${avatarHTML(s.image, s.name)}
+      ${avatarHTML(s.image, s.name, s)}
       <div class="card-main">
         <strong>${escapeHTML(s.name)} <span class="badge ${s.type === "PPV" ? "gold" : ""}">${escapeHTML(s.type)}</span></strong>
         <small>${escapeHTML(s.date || `Sem. ${s.week}`)} · ${escapeHTML(s.venue)} (${s.capacity} pl.)</small>
@@ -830,7 +834,7 @@ function renderBooking() {
   const estAttendance = Math.round(show.capacity * fillRate);
   const estRev = estAttendance * show.ticketPrice * 100 + (show.type === "PPV" && tv ? Math.round(estAttendance * 1500 * tv.reach) : 0);
 
-  const usedIds = new Set(card.flatMap(c => [c.w1, c.w2, c.w3, c.w4]).filter(Boolean));
+  const usedIds = new Set(card.flatMap(c => PWSEngine.segIds(c, state.matchTypes)));
   let ppaWages = 0;
   usedIds.forEach(id => {
     const w = state.wrestlers.find(x => x.id === id);
@@ -859,6 +863,10 @@ function autoBookShow(show) {
 
 document.getElementById("bookingShowSelect").addEventListener("change", e => { selectedBookingShowId = e.target.value; renderBooking(); });
 
+const titleHolderIds = t => [t.holderId, t.holder2Id].filter(Boolean);
+const titleHolderLabel = t => titleHolderIds(t).map(id => wName(id)).join(" & ");
+const mtOf = seg => state.matchTypes.find(m => m.id === seg.matchType);
+
 function wName(id) {
   return state.wrestlers.find(w => w.id === id)?.ringName || "Inconnu";
 }
@@ -869,15 +877,75 @@ function formatSegmentTitle(seg) {
   if (seg.kind === "brawl") return `Angle Bagarre : ${wName(seg.w1)} vs ${wName(seg.w2)}`;
   const mt = state.matchTypes.find(m => m.id === seg.matchType);
   const prefix = mt && mt.id !== "1v1" ? `[${mt.name}] ` : "";
-  if (seg.matchType === "triple") return `${prefix}${wName(seg.w1)} vs ${wName(seg.w2)} vs ${wName(seg.w3)}`;
-  if (seg.matchType === "tag") return `${prefix}${wName(seg.w1)} & ${wName(seg.w3)} vs ${wName(seg.w2)} & ${wName(seg.w4)}`;
-  return `${prefix}${wName(seg.w1)} vs ${wName(seg.w2)}`;
+  const sides = PWSEngine.segSides(seg, mt);
+  if (sides.flat().length > 6 && !(mt && mt.sizes)) return `${prefix || "[" + (mt ? mt.name : "Match") + "] "}${sides.length} participants`;
+  return prefix + sides.map(s => s.map(wName).join(" & ")).join(" vs ");
 }
 
-document.getElementById("segMatchType").addEventListener("change", e => {
-  const showExtra = e.target.value === "triple" || e.target.value === "tag";
-  document.getElementById("extraWrestlersRow").classList.toggle("hidden", !showExtra);
-});
+let multiPick = [];
+let segWinnerHTML0 = "";
+const segAvailable = () => state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0).sort((x, y) => overallOf(y) - overallOf(x));
+function multiCfg(mt) {
+  if (PWSEngine.layoutOf(mt) !== "multi") return null;
+  if (mt.sizes) { const n = mt.sizes.reduce((a, b) => a + b, 0); return { teams: mt.sizes, min: n, max: n, def: n }; }
+  const f = mt.free || { min: 3, max: 8, def: 4 };
+  return { free: true, min: f.min, max: f.max, def: f.def };
+}
+function renderMulti() {
+  const mt = state.matchTypes.find(m => m.id === document.getElementById("segMatchType").value);
+  const cfg = multiCfg(mt);
+  const kindMatch = document.getElementById("segKind").value === "match";
+  document.getElementById("multiPickRow").classList.toggle("hidden", !cfg || !kindMatch);
+  if (!cfg || !kindMatch) return;
+  document.getElementById("multiCount").textContent = `${multiPick.length} / ${cfg.min === cfg.max ? cfg.max : cfg.min + "–" + cfg.max}`;
+  const letters = "ABCDEF";
+  document.getElementById("multiTeams").textContent = cfg.teams ? (() => { let i = 0; return cfg.teams.map((n, k) => { const s = multiPick.slice(i, i + n); i += n; return `Équipe ${letters[k]} : ${s.map(wName).join(", ") || "—"}`; }).join(" · "); })() : "";
+  document.getElementById("multiList").innerHTML = segAvailable().map(w => {
+    const idx = multiPick.indexOf(w.id);
+    return `<button type="button" class="item-card" data-id="${w.id}" style="padding:8px 12px;text-align:left;${idx >= 0 ? "outline:2px solid var(--accent,#e8b84a)" : ""}"><div class="card-main"><strong>${idx >= 0 ? "✔ " : ""}${escapeHTML(w.ringName)}</strong><small>OVR ${overallOf(w)}${idx >= 0 && cfg.teams ? " · Équipe " + letters[(() => { let i = idx, k = 0; while (i >= cfg.teams[k]) { i -= cfg.teams[k]; k++; } return k; })()] : ""}</small></div></button>`;
+  }).join("");
+  document.querySelectorAll("#multiList button").forEach(b => b.onclick = () => {
+    const id = b.dataset.id, i = multiPick.indexOf(id);
+    if (i >= 0) multiPick.splice(i, 1); else if (multiPick.length < cfg.max) multiPick.push(id);
+    renderMulti();
+  });
+  // vainqueur
+  const sel = document.getElementById("segWinnerSel");
+  const prev = sel.value;
+  sel.innerHTML = (cfg.teams ? cfg.teams.map((_, k) => `<option value="idx:${k}">Équipe ${letters[k]} gagne</option>`).join("")
+    : multiPick.map((id, k) => `<option value="idx:${k}">${escapeHTML(wName(id))} gagne</option>`).join("") || `<option value="idx:0">—</option>`) + `<option value="draw">Sans décision</option>`;
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+function refreshSegType() {
+  const mt = state.matchTypes.find(m => m.id === document.getElementById("segMatchType").value);
+  const kindMatch = document.getElementById("segKind").value === "match";
+  const l = kindMatch ? PWSEngine.layoutOf(mt) : "1v1";
+  document.getElementById("extraWrestlersRow").classList.toggle("hidden", !(l === "triple" || l === "tag"));
+  const w1row = document.getElementById("segW1").closest(".two-col");
+  if (w1row) w1row.classList.toggle("hidden", l === "multi");
+  const sel = document.getElementById("segWinnerSel");
+  if (l === "multi") {
+    const cfg = multiCfg(mt);
+    const av = segAvailable();
+    const target = Math.min(cfg.def, cfg.max, av.length);
+    if (!multiPick.length || multiPick.length > cfg.max) multiPick = av.slice(0, target).map(w => w.id);
+    const dsel = document.querySelector('#segmentForm select[name=duration]');
+    if (dsel && !multiPick._set) dsel.value = mt.rumble ? "60" : (mt.elim || cfg.max >= 6) ? "20" : "15";
+    renderMulti();
+  } else {
+    document.getElementById("multiPickRow").classList.add("hidden");
+    if (segWinnerHTML0) sel.innerHTML = segWinnerHTML0;
+  }
+}
+document.getElementById("segMatchType").addEventListener("change", () => { multiPick = []; refreshSegType(); });
+document.getElementById("segKind").addEventListener("change", refreshSegType);
+document.getElementById("multiAuto").onclick = () => {
+  const mt = state.matchTypes.find(m => m.id === document.getElementById("segMatchType").value);
+  const cfg = multiCfg(mt); if (!cfg) return;
+  multiPick = segAvailable().slice(0, Math.min(cfg.max, segAvailable().length)).map(w => w.id);
+  renderMulti();
+};
+document.getElementById("multiClear").onclick = () => { multiPick = []; renderMulti(); };
 
 document.getElementById("addSegmentBtn").onclick = () => {
   const available = state.wrestlers.filter(w => (w.injuryWeeks || 0) === 0);
@@ -904,7 +972,10 @@ document.getElementById("addSegmentBtn").onclick = () => {
   document.getElementById("segRivalry").innerHTML = `<option value="">Aucune rivalité</option>` +
     state.rivalries.map(r => `<option value="${r.id}">${escapeHTML(wName(r.w1))} vs ${escapeHTML(wName(r.w2))} (Heat ${r.heat})</option>`).join("");
 
-  document.getElementById("extraWrestlersRow").classList.add("hidden");
+  if (!segWinnerHTML0) segWinnerHTML0 = document.getElementById("segWinnerSel").innerHTML;
+  document.getElementById("segWinnerSel").innerHTML = segWinnerHTML0;
+  multiPick = [];
+  refreshSegType();
   document.getElementById("segmentDialog").showModal();
 };
 
@@ -919,7 +990,16 @@ document.getElementById("segmentForm").addEventListener("submit", e => {
     roadAgentId: f.get("roadAgentId"), winnerSide: f.get("winnerSide"),
     finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId"), angleId: f.get("angleId") || ""
   };
-  if (seg.w1 === seg.w2) return alert("Sélectionne deux catcheurs différents.");
+  const mtSel = state.matchTypes.find(m => m.id === seg.matchType);
+  if (seg.kind === "match" && PWSEngine.layoutOf(mtSel) === "multi") {
+    const cfg = multiCfg(mtSel);
+    if (multiPick.length < cfg.min || multiPick.length > cfg.max) return alert(`Choisis ${cfg.min === cfg.max ? cfg.max : cfg.min + " à " + cfg.max} participants (actuellement ${multiPick.length}).`);
+    seg.pids = multiPick.slice();
+    [seg.w1, seg.w2, seg.w3, seg.w4] = [seg.pids[0] || "", seg.pids[1] || "", seg.pids[2] || "", seg.pids[3] || ""];
+    const ws = String(f.get("winnerSide") || "");
+    if (ws.startsWith("idx:")) { seg.winnerIdx = +ws.slice(4); seg.winnerSide = ""; }
+    else seg.winnerSide = "draw";
+  } else if (seg.w1 === seg.w2) return alert("Sélectionne deux catcheurs différents.");
   show.card = show.card || [];
   show.card.push(seg);
   document.getElementById("segmentDialog").close();
@@ -941,7 +1021,9 @@ document.getElementById("runShowBtn").onclick = () => {
 
   show.card.forEach((seg, idx) => {
     const isMainEvent = idx === show.card.length - 1;
-    const participants = [seg.w1, seg.w2, ...(seg.matchType === "triple" ? [seg.w3] : seg.matchType === "tag" ? [seg.w3, seg.w4] : [])]
+    const mtSeg = state.matchTypes.find(m => m.id === seg.matchType);
+    const sideIds = seg.kind === "match" ? PWSEngine.segSides(seg, mtSeg) : [[seg.w1], [seg.w2]];
+    const participants = (seg.kind === "match" ? sideIds.flat() : [seg.w1, seg.w2])
       .map(id => state.wrestlers.find(w => w.id === id))
       .filter(Boolean);
 
@@ -964,11 +1046,8 @@ document.getElementById("runShowBtn").onclick = () => {
     if (seg.kind === "promo" || seg.kind === "angle") {
       sim = PWSEngine.simulatePromo({ participants, bonus: extBonus, chemistry: chemBonus });
     } else {
-      const sides = seg.matchType === "triple" ? [[seg.w1], [seg.w2], [seg.w3]]
-        : seg.matchType === "tag" ? [[seg.w1, seg.w3], [seg.w2, seg.w4]]
-        : [[seg.w1], [seg.w2]];
-      const sideObjs = sides.map(s => s.map(id => state.wrestlers.find(w => w.id === id)).filter(Boolean));
-      const winnerIdx = seg.winnerSide === "A" ? 0 : seg.winnerSide === "B" ? 1 : seg.winnerSide === "C" && sideObjs[2] ? 2 : null;
+      const sideObjs = sideIds.map(s => s.map(id => state.wrestlers.find(w => w.id === id)).filter(Boolean));
+      const winnerIdx = PWSEngine.winnerIndex(seg, sideObjs.length);
       sim = PWSEngine.simulateMatch({
         sides: sideObjs, winnerSide: winnerIdx, finish: seg.finish, duration: seg.duration,
         matchType: mtObj, bonus: extBonus, chemistry: chemBonus, titleBonus: titleObj ? 4 : 0
@@ -981,15 +1060,12 @@ document.getElementById("runShowBtn").onclick = () => {
 
     let winnerIds = [];
     let loserIds = [];
-    if (seg.winnerSide === "A") {
-      winnerIds = seg.matchType === "tag" ? [seg.w1, seg.w3] : [seg.w1];
-      loserIds = seg.matchType === "tag" ? [seg.w2, seg.w4] : [seg.w2];
-    } else if (seg.winnerSide === "B") {
-      winnerIds = seg.matchType === "tag" ? [seg.w2, seg.w4] : [seg.w2];
-      loserIds = seg.matchType === "tag" ? [seg.w1, seg.w3] : [seg.w1];
-    } else if (seg.winnerSide === "C" && seg.w3) {
-      winnerIds = [seg.w3];
-      loserIds = [seg.w1, seg.w2];
+    if (seg.kind === "match") {
+      const wi = PWSEngine.winnerIndex(seg, sideIds.length);
+      if (wi !== null) {
+        winnerIds = sideIds[wi].filter(Boolean);
+        loserIds = sideIds.filter((_, i) => i !== wi).flat().filter(Boolean);
+      }
     }
 
     let injuryNote = "";
@@ -1039,23 +1115,24 @@ document.getElementById("runShowBtn").onclick = () => {
 
         if (winnerIds.length && seg.finish !== "dq") {
           const newChampId = winnerIds[0];
-          const prevHolder = state.wrestlers.find(x => x.id === titleObj.holderId);
-          if (titleObj.holderId !== newChampId) {
-            if (prevHolder) {
-              const lastReign = titleObj.history.find(r => r.holderId === prevHolder.id && !r.endWeek);
-              if (lastReign) lastReign.endWeek = state.week;
-            }
+          const newChamp2 = titleObj.tag ? (winnerIds[1] || "") : "";
+          const sameSet = titleObj.tag ? new Set([titleObj.holderId, titleObj.holder2Id].filter(Boolean)).size === new Set([newChampId, newChamp2].filter(Boolean)).size && [newChampId, newChamp2].filter(Boolean).every(id => titleHolderIds(titleObj).includes(id)) : titleObj.holderId === newChampId;
+          if (!sameSet) {
+            const lastReign = titleObj.history.find(r => !r.endWeek);
+            if (lastReign) lastReign.endWeek = state.week;
+            titleObj.holderId = newChampId;
+            titleObj.holder2Id = newChamp2;
             titleObj.history.unshift({
               id: crypto.randomUUID(),
               holderId: newChampId,
-              holderName: wName(newChampId),
+              holder2Id: newChamp2,
+              holderName: titleHolderLabel(titleObj),
               startWeek: state.week,
               endWeek: null,
               showName: show.name
             });
-            titleObj.holderId = newChampId;
             titleMatchEntry.changedHands = true;
-            if (typeof pushNews === "function") pushNews(`🏆 ${wName(newChampId)} remporte ${titleObj.name} !`);
+            if (typeof pushNews === "function") pushNews(`🏆 ${titleHolderLabel(titleObj)} remporte${titleObj.tag ? "nt" : ""} ${titleObj.name} !`);
           }
         }
 
@@ -1262,15 +1339,15 @@ function renderUniverse() {
   const tList = document.getElementById("titlesList");
   tList.innerHTML = state.titles.length ? "" : `<div class="empty-card">Aucun championnat créé.</div>`;
   state.titles.forEach(t => {
-    const holder = state.wrestlers.find(w => w.id === t.holderId);
+    const holderLabel = titleHolderLabel(t);
     const el = document.createElement("article");
     el.className = "item-card";
     el.style.cursor = "pointer";
     el.innerHTML = `
-      ${avatarHTML(t.image, "🏆")}
+      ${avatarHTML(t.image, "🏆", t)}
       <div class="card-main">
         <strong>${escapeHTML(t.name)}</strong>
-        <small>Champion : <strong>${holder ? escapeHTML(holder.ringName) : "Vacant"}</strong> · Prestige ${t.prestige}/100 · Historique</small>
+        <small>${t.tag ? "Champions" : "Champion"} : <strong>${holderLabel ? escapeHTML(holderLabel) : "Vacant"}</strong> · Prestige ${t.prestige}/100 · Historique</small>
       </div>
       <button class="icon-btn del-t" type="button">×</button>
     `;
@@ -1323,7 +1400,7 @@ function renderUniverse() {
   const rvList = document.getElementById("rivalsList");
   rvList.innerHTML = state.rivalPromotions.map(rp => `
     <article class="item-card">
-      <div class="avatar">${escapeHTML(rp.abbr.slice(0, 3))}</div>
+      ${avatarHTML("", rp.abbr.slice(0, 3), rp)}
       <div class="card-main">
         <strong>${escapeHTML(rp.name)}</strong>
         <small>Style : ${escapeHTML(rp.style)}</small>
@@ -1414,7 +1491,7 @@ function openTitleHistory(titleId) {
   if (!t) return;
 
   const dlg = document.getElementById("titleHistoryDialog");
-  const currentHolder = state.wrestlers.find(w => w.id === t.holderId);
+  const currentHolder = titleHolderIds(t).length ? true : null;
   const history = Array.isArray(t.history) ? t.history : [];
   const matches = Array.isArray(t.titleMatches) ? t.titleMatches : [];
 
@@ -1448,7 +1525,7 @@ function openTitleHistory(titleId) {
   document.getElementById("titleHistoryContent").innerHTML = `
     <div class="dialog-head">
       <div style="display:flex;gap:12px;align-items:center">
-        ${avatarHTML(t.image, "🏆")}
+        ${avatarHTML(t.image, "🏆", t)}
         <div>
           <div class="eyebrow">PRESTIGE ${t.prestige}/100 · CHAMPIONNAT</div>
           <h2>${escapeHTML(t.name)}</h2>
@@ -1476,21 +1553,28 @@ function openTitleHistory(titleId) {
 document.getElementById("addTitleBtn").onclick = () => {
   document.getElementById("titleForm").reset();
   document.getElementById("titlePreview").src = "";
-  document.getElementById("titleHolderSelect").innerHTML = `<option value="">Vacant</option>` + state.wrestlers.map(w => `<option value="${w.id}">${escapeHTML(w.ringName)}</option>`).join("");
+  const holderOpts = `<option value="">Vacant</option>` + state.wrestlers.map(w => `<option value="${w.id}">${escapeHTML(w.ringName)}</option>`).join("");
+  document.getElementById("titleHolderSelect").innerHTML = holderOpts;
+  document.getElementById("titleHolder2Select").innerHTML = holderOpts;
+  document.getElementById("titleTag").checked = false;
+  document.getElementById("titleHolder2Row").classList.add("hidden");
   document.getElementById("titleDialog").showModal();
 };
 
+document.getElementById("titleTag").addEventListener("change", e => document.getElementById("titleHolder2Row").classList.toggle("hidden", !e.target.checked));
 document.getElementById("titleForm").addEventListener("submit", e => {
   e.preventDefault();
   const f = new FormData(e.target);
   const holderId = f.get("holderId");
+  const isTag = !!f.get("tagTitle");
+  const holder2Id = isTag ? (f.get("holder2Id") || "") : "";
   state.titles.push({
     id: crypto.randomUUID(),
     name: f.get("name").trim(),
     image: (f.get("imageUrl") || "").trim(),
     prestige: +f.get("prestige"),
-    holderId,
-    history: holderId ? [{ id: crypto.randomUUID(), holderId, holderName: wName(holderId), startWeek: state.week, endWeek: null, showName: "Création du titre" }] : [],
+    holderId, holder2Id, tag: isTag,
+    history: holderId ? [{ id: crypto.randomUUID(), holderId, holderName: [holderId, holder2Id].filter(Boolean).map(wName).join(" & "), startWeek: state.week, endWeek: null, showName: "Création du titre" }] : [],
     titleMatches: []
   });
   document.getElementById("titleDialog").close();
@@ -1738,6 +1822,16 @@ function applyImportedDatabase(db, labelName) {
   if (Array.isArray(db.broadcasters) && db.broadcasters.length) nextState.broadcasters = db.broadcasters;
   if (Array.isArray(db.rivalPromotions) && db.rivalPromotions.length) nextState.rivalPromotions = db.rivalPromotions;
   if (Array.isArray(db.angleTemplates) && db.angleTemplates.length) nextState.angleTemplates = db.angleTemplates;
+  if (Array.isArray(db.sponsorPool) && db.sponsorPool.length) nextState.sponsorPool = db.sponsorPool;
+  if (db.promotion && typeof db.promotion === "object") {
+    const p = db.promotion;
+    if (p.name) nextState.promotion.name = p.name;
+    if (p.abbr) nextState.promotion.abbr = p.abbr;
+    if (p.pic) nextState.promotion.pic = p.pic;
+    if (Number.isFinite(p.reputation)) nextState.promotion.reputation = p.reputation;
+    if (Number.isFinite(p.balance) && p.balance > 0) nextState.promotion.balance = Math.round(p.balance);
+    if (p.broadcasterId && nextState.broadcasters.some(b => b.id === p.broadcasterId)) nextState.promotion.broadcasterId = p.broadcasterId;
+  }
 
   const rawRoster = db.starterRoster || db.wrestlers || db.workers || db.Worker || [];
   const rawFreeAgents = db.freeAgents || db.free_agents || [];
@@ -1755,13 +1849,19 @@ function applyImportedDatabase(db, labelName) {
       const titleName = String(t.name || t.Name || t.Title_Name || "Championship").trim();
       const holderName = String(t.holderName || t.Champion || t.Current_Champion || "").trim();
       const holder = nextState.wrestlers.find(w => w.ringName.toLowerCase() === holderName.toLowerCase());
+      const holder2Name = String(t.holder2Name || "").trim();
+      const holder2 = holder2Name ? nextState.wrestlers.find(w => w.ringName.toLowerCase() === holder2Name.toLowerCase()) : null;
+      const isTag = !!t.tag;
       return {
         id: crypto.randomUUID(),
         name: titleName,
         image: "",
+        pic: t.pic || "",
+        tag: isTag,
+        holder2Id: isTag && holder2 ? holder2.id : "",
         prestige: Math.max(10, Math.min(100, Number(t.prestige || t.Prestige || 75) || 75)),
         holderId: holder ? holder.id : "",
-        history: holder ? [{ id: crypto.randomUUID(), holderId: holder.id, holderName: holder.ringName, startWeek: 1, endWeek: null, showName: "Import Database" }] : [],
+        history: holder ? [{ id: crypto.randomUUID(), holderId: holder.id, holder2Id: isTag && holder2 ? holder2.id : "", holderName: [holder.ringName, isTag && holder2 ? holder2.ringName : ""].filter(Boolean).join(" & "), startWeek: 1, endWeek: null, showName: "Import Database" }] : [],
         titleMatches: []
       };
     });
@@ -1775,6 +1875,15 @@ function applyImportedDatabase(db, labelName) {
     }));
   }
 
+  if (Array.isArray(db.recurringShows) && db.recurringShows.length) {
+    nextState.recurringShows = db.recurringShows.map(r => ({ id: crypto.randomUUID(), name: r.name, type: r.type || "TV", intervalDays: r.intervalDays || 7, nextDate: r.nextDate || nextState.currentDate, venue: r.venue || "Arène", capacity: r.capacity || 3000, ticketPrice: r.ticketPrice || 30, pic: r.pic || "" }));
+  }
+  const rawRivalries = db.starterRivalries || [];
+  rawRivalries.forEach(sr => {
+    const w1 = nextState.wrestlers.find(w => w.ringName === sr.w1Name), w2 = nextState.wrestlers.find(w => w.ringName === sr.w2Name);
+    const title = nextState.titles.find(t => t.name === sr.titleName);
+    if (w1 && w2 && w1.id !== w2.id) nextState.rivalries.push({ id: crypto.randomUUID(), w1: w1.id, w2: w2.id, heat: sr.heat || 50, titleId: title ? title.id : "" });
+  });
   if (!nextState.recurringShows.length) {
     nextState.recurringShows.push({ id: crypto.randomUUID(), name: `${nextState.promotion.abbr} Weekly TV`, type: "TV", intervalDays: 7, nextDate: nextState.currentDate, venue: "Arène locale", capacity: 3000, ticketPrice: 30 });
   }
@@ -1795,7 +1904,7 @@ document.getElementById("exportDbBtn").onclick = () => {
     starterRoster: state.wrestlers,
     freeAgents: state.freeAgents,
     starterTeams: state.teams,
-    starterTitles: state.titles.map(t => ({ name: t.name, prestige: t.prestige, holderName: wName(t.holderId) }))
+    starterTitles: state.titles.map(t => ({ name: t.name, prestige: t.prestige, holderName: wName(t.holderId), holder2Name: t.holder2Id ? wName(t.holder2Id) : "", tag: !!t.tag }))
   };
   const blob = new Blob([JSON.stringify(dbExport, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);

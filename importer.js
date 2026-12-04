@@ -12,7 +12,9 @@
 
   // ----------------------------------------------------------- LECTURE
   const MAX_ROWS = 30000;
-  const TEW9_TABLES = ["tblWorker", "tblWorkerSkill", "tblWorkerOver", "tblFed", "tblContract", "tblBelt", "tblInfo"];
+  const TEW9_CORE = ["tblWorker", "tblWorkerSkill", "tblWorkerOver", "tblFed", "tblContract", "tblBelt", "tblInfo"];
+  const TEW9_EXTRA = ["tblTV", "tblCard", "tblBroadcaster", "tblBroadcasterSlot", "tblStoryline", "tblStorylineInvolved", "tblTeam", "tblStable"];
+  const TEW9_TABLES = TEW9_CORE.concat(TEW9_EXTRA);
 
   function sniff(buffer) {
     const u = new Uint8Array(buffer.slice ? buffer.slice(0, 32) : buffer);
@@ -70,7 +72,7 @@
       }
       const tables = {};
       const all = reader.getTableNames();
-      const wanted = TEW9_TABLES.every(t => all.includes(t)) ? TEW9_TABLES.filter(t => all.includes(t)) : all;
+      const wanted = TEW9_CORE.every(t => all.includes(t)) ? TEW9_TABLES.filter(t => all.includes(t)) : all;
       wanted.forEach(n => {
         const t = reader.getTable(n);
         tables[n] = { columns: t.getColumnNames(), rows: t.getData().slice(0, MAX_ROWS) };
@@ -474,25 +476,98 @@
 
     const feds = tewFeds(db);
     const mine = feds.find(f => String(f.id) === String(cfg.fedId));
-    const rivals = feds.filter(f => String(f.id) !== String(cfg.fedId)).sort((a, b) => (b.prestige || 0) - (a.prestige || 0)).slice(0, 6)
-      .map(f => ({ id: "tew_" + f.id, name: f.name, abbr: (f.abbr || f.name.slice(0, 3)).slice(0, 5).toUpperCase(), reputation: clamp(f.prestige || 50, 5, 98), style: "Mixte" }));
+    const fedRow = T.tblFed.rows.find(f => String(f.UID) === String(cfg.fedId)) || {};
+    const prestige = clamp(num(fedRow.Prestige) || 50, 5, 98);
+    const rivals = T.tblFed.rows.filter(f => String(f.UID) !== String(cfg.fedId) && String(f.Name || "").trim())
+      .sort((a, b) => (num(b.Prestige) || 0) - (num(a.Prestige) || 0)).slice(0, 8)
+      .map(f => ({ id: "tew_" + f.UID, name: String(f.Name).trim(), abbr: String(f.Initials || f.Name).slice(0, 5).toUpperCase(), reputation: clamp(num(f.Prestige) || 50, 5, 98), style: "Mixte", pic: f.Logo ? String(f.Logo) : "" }));
 
     const workerByUid = new Map(T.tblWorker.rows.map(w => [w.UID, w]));
+    const nameOfUid = new Map(roster.map(w => [w._uid, w.ringName]));
     const titles = (T.tblBelt ? T.tblBelt.rows : [])
-      .filter(b => yes(b.Active) && String(b.Fed) === String(cfg.fedId) && !(num(b.Holder2) > 0) && String(b.Name || "").trim())
-      .slice(0, 8).map(b => {
-        const h = workerByUid.get(b.Holder1);
-        const hn = h ? String(h.Shortname || h.Name) : "";
-        return { name: String(b.Name).trim(), prestige: clamp(num(b.Prestige) || 70, 10, 100), holderName: starterRoster.some(r => r.ringName === hn) ? hn : "" };
+      .filter(b => yes(b.Active) && String(b.Fed) === String(cfg.fedId) && String(b.Name || "").trim())
+      .sort((a, b) => (num(b.Prestige) || 0) - (num(a.Prestige) || 0)).slice(0, 14).map(b => {
+        const tag = num(b.Style) === 2 || num(b.Holder2) > 0;
+        const hs = [nameOfUid.get(b.Holder1), tag ? nameOfUid.get(b.Holder2) : null].filter(Boolean);
+        return { name: String(b.Name).trim(), prestige: clamp(num(b.Prestige) || 70, 10, 100), holderName: hs[0] || "", holder2Name: hs[1] || "", pic: b.Picture ? String(b.Picture) : "", tag };
       });
+
+    // --- Calendrier : weeklies (tblTV) et PPV (tblCard)
+    const DAY = 86400000;
+    const toISO = d => d.toISOString().slice(0, 10);
+    const parseD = v => { const d = v ? new Date(v) : null; return d && !isNaN(d) && d.getUTCFullYear() > 1900 ? d : null; };
+    const start = startDate ? new Date(startDate + "T00:00:00Z") : null;
+    const fsz = clamp(prestige, 10, 98);
+    const recurring = [];
+    (T.tblTV ? T.tblTV.rows : []).filter(t => String(t.Fed) === String(cfg.fedId) && !yes(t.Dormant) && String(t.Name || "").trim()).forEach(t => {
+      let next = null;
+      if (start) { const wd = (num(t.Showday) || 1) % 7; next = new Date(start); while (next.getUTCDay() !== wd) next = new Date(+next + DAY); }
+      const small = yes(t.B_Show);
+      recurring.push({ name: String(t.Name).trim(), type: "TV", intervalDays: 7, nextDate: next ? toISO(next) : "", venue: small ? "Studio / petite salle" : "Grande arène", capacity: Math.round((1500 + fsz * 220) * (small ? 0.5 : 1)), ticketPrice: Math.round((20 + fsz * 0.5) * (small ? 0.7 : 1)), pic: t.Logo ? String(t.Logo) : "", brand: small ? "B" : "A" });
+    });
+    (T.tblCard ? T.tblCard.rows : []).filter(c => String(c.Fed) === String(cfg.fedId) && !yes(c.Dormant) && String(c.Name || "").trim()).forEach(c => {
+      let d = parseD(c.NextEventDate);
+      if (d && start) { while (+d - 364 * DAY >= +start) d = new Date(+d - 364 * DAY); while (+d < +start) d = new Date(+d + 364 * DAY); }
+      recurring.push({ name: String(c.Name).trim(), type: "PPV", intervalDays: 364, nextDate: d ? toISO(d) : "", venue: "Méga-arène", capacity: Math.round((1500 + fsz * 220) * 1.4), ticketPrice: Math.round(25 + fsz * 1.1 + (num(c.Importance) || 0) * 0.2), pic: c.Logo ? String(c.Logo) : "", importance: num(c.Importance) || 0 });
+    });
+
+    // --- Diffuseurs (tblBroadcaster + tblBroadcasterSlot)
+    const bcastById = new Map((T.tblBroadcaster ? T.tblBroadcaster.rows : []).map(b => [b.UID, b]));
+    const tvShowUids = new Set((T.tblTV ? T.tblTV.rows : []).filter(t => String(t.Fed) === String(cfg.fedId)).map(t => t.UID));
+    const bestBy = new Map();
+    (T.tblBroadcasterSlot ? T.tblBroadcasterSlot.rows : []).filter(sl => String(sl.FedUID) === String(cfg.fedId) && num(sl.TVShow) > 0 && tvShowUids.has(sl.TVShow)).forEach(sl => {
+      const b = bcastById.get(sl.BroadcasterUID);
+      if (!b || !yes(b.Active)) return;
+      const q = num(sl.MinimumQuality) || 0, sz = num(b.BroadcasterSize) || 1;
+      const prev = bestBy.get(b.UID);
+      if (!prev || q > prev.q) bestBy.set(b.UID, { b, q, sz });
+    });
+    const broadcasters = [{ id: "yt", name: "PWS Network / YouTube", minRep: 0, weeklyPay: 200000, reach: 1.0 }];
+    [...bestBy.values()].sort((a, b) => a.sz - b.sz || a.q - b.q).forEach(({ b, q, sz }) => {
+      broadcasters.push({ id: "tew_b" + b.UID, name: String(b.Name).trim(), minRep: clamp(Math.round(q * 0.9), 0, Math.max(0, prestige - 5)), weeklyPay: Math.round(sz * sz * (20 + prestige) * 1500 / 10000) * 10000, reach: +(0.9 + sz * 0.25).toFixed(2), pic: b.Logo ? String(b.Logo) : "" });
+    });
+    let broadcasterId = "yt";
+    const mainTV = (T.tblTV ? T.tblTV.rows : []).filter(t => String(t.Fed) === String(cfg.fedId) && !yes(t.B_Show) && !yes(t.Dormant)).sort((a, b) => (num(b.Prestige) || 0) - (num(a.Prestige) || 0))[0];
+    if (mainTV) {
+      const slots = (T.tblBroadcasterSlot ? T.tblBroadcasterSlot.rows : []).filter(sl => String(sl.FedUID) === String(cfg.fedId) && sl.TVShow === mainTV.UID && bestBy.has(sl.BroadcasterUID));
+      slots.sort((a, b) => (bestBy.get(b.BroadcasterUID).sz - bestBy.get(a.BroadcasterUID).sz) || (num(a.MinimumQuality) - num(b.MinimumQuality)));
+      const pick = slots.find(sl => broadcasters.some(x => x.id === "tew_b" + sl.BroadcasterUID && x.minRep <= prestige));
+      if (pick) broadcasterId = "tew_b" + pick.BroadcasterUID;
+    }
+
+    // --- Rivalités (storylines), équipes et clans
+    const rivalries = [];
+    if (T.tblStoryline && T.tblStorylineInvolved) {
+      T.tblStoryline.rows.filter(st => String(st.FedUID) === String(cfg.fedId)).sort((a, b) => (num(b.Heat) || 0) - (num(a.Heat) || 0)).forEach(st => {
+        const inv = T.tblStorylineInvolved.rows.filter(i => i.StorylineUID === st.UID && nameOfUid.has(i.WorkerUID) && yes(i.MajorRole));
+        const A = inv.filter(i => num(i.Alignment) === 1), B = inv.filter(i => num(i.Alignment) === 2);
+        let pair = null;
+        if (A.length && B.length) pair = [A[0], B[0]]; else if (inv.length >= 2) pair = [inv[0], inv[1]];
+        if (pair && rivalries.length < 8) rivalries.push({ w1Name: nameOfUid.get(pair[0].WorkerUID), w2Name: nameOfUid.get(pair[1].WorkerUID), heat: clamp(num(st.Heat) || 50, 20, 95), titleName: "" });
+      });
+    }
+    const teams = [];
+    (T.tblTeam ? T.tblTeam.rows : []).filter(t => String(t.Fed) === String(cfg.fedId) && yes(t.Active)).forEach(t => {
+      const m = [t.Worker1, t.Worker2].map(u => nameOfUid.get(u)).filter(Boolean);
+      if (m.length === 2 && String(t.Name || "").trim()) teams.push({ name: String(t.Name).trim(), members: m, type: "Tag" });
+    });
+    (T.tblStable ? T.tblStable.rows : []).filter(t => String(t.Fed) === String(cfg.fedId) && yes(t.Active)).forEach(t => {
+      const m = []; for (let i = 1; i <= 12; i++) { const n = nameOfUid.get(t["Member" + i]); if (n) m.push(n); }
+      if (m.length >= 2 && String(t.Name || "").trim()) teams.push({ name: String(t.Name).trim(), members: m, type: "Stable" });
+    });
+
+    const payroll = starterRoster.reduce((a, w) => a + (w.contract ? w.contract.pay : 0), 0);
+    const promotion = { name: String(fedRow.Name || (mine && mine.name) || "").trim(), abbr: String(fedRow.Initials || "").trim().slice(0, 6).toUpperCase(), reputation: prestige, balance: Math.max((num(fedRow.Money) || 0) * 100, payroll * 12), broadcasterId, pic: fedRow.Logo ? String(fedRow.Logo) : "" };
+    const sponsorPool = ["Volt Energy", "IronGrip Gear", "Nova Télécom", "Arena Burger", "Titan Fitness", "Pixel Games", "Aurora Hôtels", "Crimson Auto", "Apex Motors", "Blue Harbor Bank", "Redline Cola", "Summit Outdoor", "Neon Sneakers", "Pioneer Airlines", "Delta Pizza", "Granite Insurance", "Orbit Mobile", "Falcon Beer", "Lion Gym", "Zenith Watches"];
 
     return {
       db: {
         meta: { name: cfg.name || (mine ? `TEW — ${mine.name}` : "TEW"), author: "Import TEW", description: "Importée depuis TEW IX" },
         startDate: startDate || undefined,
-        rivalPromotions: rivals, starterRoster, freeAgents, starterTitles: titles
+        promotion, recurringShows: recurring, broadcasters, sponsorPool,
+        rivalPromotions: rivals, starterRoster, freeAgents, starterTitles: titles, starterRivalries: rivalries, starterTeams: teams
       },
-      report: { workers: all.length, roster: starterRoster.length, freeAgents: freeAgents.length, rivals: rivals.length, titles: titles.length, warnings, fed: mine ? mine.name : "", startDate }
+      report: { workers: all.length, roster: starterRoster.length, freeAgents: freeAgents.length, rivals: rivals.length, titles: titles.length, shows: recurring.length, broadcasters: broadcasters.length - 1, rivalries: rivalries.length, teams: teams.length, warnings, fed: mine ? mine.name : "", startDate }
     };
   }
 

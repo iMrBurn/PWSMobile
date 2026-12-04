@@ -14,7 +14,7 @@ function ensureExtrasState() {
   if (!Array.isArray(state.requests)) state.requests = [];
   if (state.lastShowRating === undefined) state.lastShowRating = null;
   if (!state.sponsorOffers.length && state.sponsors.length < 3) {
-    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name));
+    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name), state.sponsorPool);
   }
 }
 
@@ -293,7 +293,7 @@ function renderBookingExtras(show) {
     const p = EX.previewSegment(Object.assign({ seg }, ctx));
     return `<div class="summary-line"><span>${i === card.length - 1 ? "★ " : ""}${escapeHTML(formatSegmentTitle(seg))}</span><strong class="stars">${p.starsLabel}</strong></div>`;
   }).join("");
-  const warns = EX.analyzeCard({ card, wrestlers: state.wrestlers, titles: state.titles, rivalries: state.rivalries, promises: state.promises, week: state.week });
+  const warns = EX.analyzeCard({ card, matchTypes: state.matchTypes, wrestlers: state.wrestlers, titles: state.titles, rivalries: state.rivalries, promises: state.promises, week: state.week });
   const ICON = { warn: "⚠️", tip: "💡", good: "✅" };
   box.innerHTML = `
     <h3>Analyse du booker</h3>
@@ -323,17 +323,17 @@ function releaseWrestler(id, toMarket) {
   const w = state.wrestlers.find(x => x.id === id);
   if (!w) return;
   state.titles.forEach(t => {
-    if (t.holderId === id) {
-      const reign = (t.history || []).find(r => r.holderId === id && !r.endWeek);
+    if (t.holderId === id || t.holder2Id === id) {
+      const reign = (t.history || []).find(r => !r.endWeek);
       if (reign) reign.endWeek = state.week;
-      t.holderId = "";
+      t.holderId = ""; t.holder2Id = "";
       pushNews(`🏆 ${t.name} est vacant.`);
     }
   });
   state.rivalries = state.rivalries.filter(r => r.w1 !== id && r.w2 !== id);
   state.promises = state.promises.filter(p => p.wrestlerId !== id);
   state.shows.forEach(s => {
-    if (s.status !== "Terminé") s.card = (s.card || []).filter(seg => ![seg.w1, seg.w2, seg.w3, seg.w4].includes(id));
+    if (s.status !== "Terminé") s.card = (s.card || []).filter(seg => !PWSEngine.segIds(seg, state.matchTypes).includes(id));
   });
   if (toMarket) {
     const fa = structuredClone(w);
@@ -523,7 +523,7 @@ function extrasWeeklyTick() {
     else if (sp.weeksLeft <= 0) { pushNews(`📅 Contrat sponsor terminé : ${sp.name}.`); state.sponsors = state.sponsors.filter(x => x.id !== sp.id); }
   });
   if (!state.sponsorOffers.length || state.week % 4 === 1) {
-    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name));
+    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name), state.sponsorPool);
   }
 
   // Offres de rivales

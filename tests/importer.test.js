@@ -114,7 +114,7 @@ require("../engine.js");
   assert.strictEqual(all.find(w => w.ringName === "Free Bird").fed, "Libre", "agent libre étiqueté");
   const everyone = I.buildTEW(dT, { fedId: 1, rosterSize: 4, maxTotal: 5000, gender: "all" });
   assert.strictEqual(everyone.db.starterRoster.length + everyone.db.freeAgents.length, 3, "tout le monde (sauf retraités)");
-  assert.deepStrictEqual(rT.db.starterTitles.map(t => t.name), ["Big Title"], "titres actifs, simples, de la fédération");
+  assert.deepStrictEqual(rT.db.starterTitles.map(t => t.name), ["Big Title", "Big Tag"], "titres actifs de la fédération (tag inclus)");
   assert.strictEqual(rT.db.starterTitles[0].holderName, "Shawn Hart");
   const men = I.buildTEW(dT, { fedId: 1, rosterSize: 4, gender: "male" });
   assert(![...men.db.starterRoster, ...men.db.freeAgents].some(w => w.ringName === "Lady Fly"));

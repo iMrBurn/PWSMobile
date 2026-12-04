@@ -359,6 +359,11 @@
         <label>Catcheur / Équipe A<select name="w1" id="segW1"></select></label>
         <label>Catcheur / Équipe B<select name="w2" id="segW2"></select></label>
       </div>
+      <div class="hidden" id="multiPickRow">
+        <div class="two-col"><strong id="multiCount">0 / 0</strong><div style="display:flex;gap:6px"><button class="secondary-btn" type="button" id="multiAuto">Auto</button><button class="secondary-btn" type="button" id="multiClear">Vider</button></div></div>
+        <p class="muted" id="multiTeams"></p>
+        <div id="multiList" style="max-height:220px;overflow:auto;display:grid;gap:4px"></div>
+      </div>
       <div class="two-col hidden" id="extraWrestlersRow">
         <label>Catcheur 3 (Triple / Tag A2)<select name="w3" id="segW3"></select></label>
         <label>Catcheur 4 (Tag B2)<select name="w4" id="segW4"></select></label>
@@ -371,6 +376,8 @@
             <option value="15">15 min</option>
             <option value="20">20 min</option>
             <option value="30">30 min (Main Event)</option>
+            <option value="45">45 min (Rumble / Chambre)</option>
+            <option value="60">60 min (Royal Rumble)</option>
           </select>
         </label>
         <label>Road Agent (Producteur)
@@ -379,7 +386,7 @@
       </div>
       <div class="two-col">
         <label>Vainqueur prévu
-          <select name="winnerSide">
+          <select name="winnerSide" id="segWinnerSel">
             <option value="A">Côté A gagne / domine</option>
             <option value="B">Côté B gagne / domine</option>
             <option value="C">Catcheur 3 gagne (Triple)</option>
@@ -422,6 +429,8 @@
         <label>Prestige <output data-out="prestige">75</output><input name="prestige" type="range" min="10" max="100" value="75"></label>
         <label>Champion initial<select name="holderId" id="titleHolderSelect"></select></label>
       </div>
+      <label class="check-row"><input type="checkbox" name="tagTitle" id="titleTag"> Titre par équipes (2 champions)</label>
+      <label class="hidden" id="titleHolder2Row">2e champion<select name="holder2Id" id="titleHolder2Select"></select></label>
       <button class="primary-btn full" type="submit">Créer le titre</button>
     </form>
   </dialog>
