@@ -224,6 +224,7 @@ function syncRecurringShows() {
             capacity: rule.capacity || 3000,
             ticketPrice: rule.ticketPrice || 35,
             image: "",
+            pic: rule.pic || "",
             status: "Programmé",
             card: [],
             result: null
@@ -658,7 +659,7 @@ function renderShows() {
       ? `<div class="rating">${s.result?.rating || "-"}<small>/100</small></div>`
       : `<button class="primary-btn book-btn">Booker</button>`;
     el.innerHTML = `
-      ${avatarHTML(s.image, s.name)}
+      ${avatarHTML(s.image, s.name, s)}
       <div class="card-main">
         <strong>${escapeHTML(s.name)} <span class="badge ${s.type === "PPV" ? "gold" : ""}">${escapeHTML(s.type)}</span></strong>
         <small>${escapeHTML(s.date || `Sem. ${s.week}`)} · ${escapeHTML(s.venue)} (${s.capacity} pl.)</small>
@@ -1267,7 +1268,7 @@ function renderUniverse() {
     el.className = "item-card";
     el.style.cursor = "pointer";
     el.innerHTML = `
-      ${avatarHTML(t.image, "🏆")}
+      ${avatarHTML(t.image, "🏆", t)}
       <div class="card-main">
         <strong>${escapeHTML(t.name)}</strong>
         <small>Champion : <strong>${holder ? escapeHTML(holder.ringName) : "Vacant"}</strong> · Prestige ${t.prestige}/100 · Historique</small>
@@ -1323,7 +1324,7 @@ function renderUniverse() {
   const rvList = document.getElementById("rivalsList");
   rvList.innerHTML = state.rivalPromotions.map(rp => `
     <article class="item-card">
-      <div class="avatar">${escapeHTML(rp.abbr.slice(0, 3))}</div>
+      ${avatarHTML("", rp.abbr.slice(0, 3), rp)}
       <div class="card-main">
         <strong>${escapeHTML(rp.name)}</strong>
         <small>Style : ${escapeHTML(rp.style)}</small>
@@ -1448,7 +1449,7 @@ function openTitleHistory(titleId) {
   document.getElementById("titleHistoryContent").innerHTML = `
     <div class="dialog-head">
       <div style="display:flex;gap:12px;align-items:center">
-        ${avatarHTML(t.image, "🏆")}
+        ${avatarHTML(t.image, "🏆", t)}
         <div>
           <div class="eyebrow">PRESTIGE ${t.prestige}/100 · CHAMPIONNAT</div>
           <h2>${escapeHTML(t.name)}</h2>
@@ -1738,6 +1739,16 @@ function applyImportedDatabase(db, labelName) {
   if (Array.isArray(db.broadcasters) && db.broadcasters.length) nextState.broadcasters = db.broadcasters;
   if (Array.isArray(db.rivalPromotions) && db.rivalPromotions.length) nextState.rivalPromotions = db.rivalPromotions;
   if (Array.isArray(db.angleTemplates) && db.angleTemplates.length) nextState.angleTemplates = db.angleTemplates;
+  if (Array.isArray(db.sponsorPool) && db.sponsorPool.length) nextState.sponsorPool = db.sponsorPool;
+  if (db.promotion && typeof db.promotion === "object") {
+    const p = db.promotion;
+    if (p.name) nextState.promotion.name = p.name;
+    if (p.abbr) nextState.promotion.abbr = p.abbr;
+    if (p.pic) nextState.promotion.pic = p.pic;
+    if (Number.isFinite(p.reputation)) nextState.promotion.reputation = p.reputation;
+    if (Number.isFinite(p.balance) && p.balance > 0) nextState.promotion.balance = Math.round(p.balance);
+    if (p.broadcasterId && nextState.broadcasters.some(b => b.id === p.broadcasterId)) nextState.promotion.broadcasterId = p.broadcasterId;
+  }
 
   const rawRoster = db.starterRoster || db.wrestlers || db.workers || db.Worker || [];
   const rawFreeAgents = db.freeAgents || db.free_agents || [];
@@ -1759,6 +1770,7 @@ function applyImportedDatabase(db, labelName) {
         id: crypto.randomUUID(),
         name: titleName,
         image: "",
+        pic: t.pic || "",
         prestige: Math.max(10, Math.min(100, Number(t.prestige || t.Prestige || 75) || 75)),
         holderId: holder ? holder.id : "",
         history: holder ? [{ id: crypto.randomUUID(), holderId: holder.id, holderName: holder.ringName, startWeek: 1, endWeek: null, showName: "Import Database" }] : [],
@@ -1775,6 +1787,15 @@ function applyImportedDatabase(db, labelName) {
     }));
   }
 
+  if (Array.isArray(db.recurringShows) && db.recurringShows.length) {
+    nextState.recurringShows = db.recurringShows.map(r => ({ id: crypto.randomUUID(), name: r.name, type: r.type || "TV", intervalDays: r.intervalDays || 7, nextDate: r.nextDate || nextState.currentDate, venue: r.venue || "Arène", capacity: r.capacity || 3000, ticketPrice: r.ticketPrice || 30, pic: r.pic || "" }));
+  }
+  const rawRivalries = db.starterRivalries || [];
+  rawRivalries.forEach(sr => {
+    const w1 = nextState.wrestlers.find(w => w.ringName === sr.w1Name), w2 = nextState.wrestlers.find(w => w.ringName === sr.w2Name);
+    const title = nextState.titles.find(t => t.name === sr.titleName);
+    if (w1 && w2 && w1.id !== w2.id) nextState.rivalries.push({ id: crypto.randomUUID(), w1: w1.id, w2: w2.id, heat: sr.heat || 50, titleId: title ? title.id : "" });
+  });
   if (!nextState.recurringShows.length) {
     nextState.recurringShows.push({ id: crypto.randomUUID(), name: `${nextState.promotion.abbr} Weekly TV`, type: "TV", intervalDays: 7, nextDate: nextState.currentDate, venue: "Arène locale", capacity: 3000, ticketPrice: 30 });
   }

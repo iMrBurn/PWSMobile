@@ -14,7 +14,7 @@ function ensureExtrasState() {
   if (!Array.isArray(state.requests)) state.requests = [];
   if (state.lastShowRating === undefined) state.lastShowRating = null;
   if (!state.sponsorOffers.length && state.sponsors.length < 3) {
-    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name));
+    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name), state.sponsorPool);
   }
 }
 
@@ -523,7 +523,7 @@ function extrasWeeklyTick() {
     else if (sp.weeksLeft <= 0) { pushNews(`📅 Contrat sponsor terminé : ${sp.name}.`); state.sponsors = state.sponsors.filter(x => x.id !== sp.id); }
   });
   if (!state.sponsorOffers.length || state.week % 4 === 1) {
-    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name));
+    state.sponsorOffers = EX.generateSponsorOffers(state.promotion.reputation, state.week, Math.random, state.sponsors.map(s => s.name), state.sponsorPool);
   }
 
   // Offres de rivales

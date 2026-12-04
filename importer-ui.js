@@ -196,7 +196,7 @@ function renderTEW() {
     <div class="rp-card" style="margin-top:12px"><h3>Aperçu</h3>
       ${err ? `<p class="insight insight-warn">⚠️ ${escapeHTML(err)}</p>` : ""}
       ${res ? `<table class="imp-table"><tr><th>Nom</th><th>Style</th><th>Âge</th><th>IR</th><th>Pop</th></tr>${rows.map(w => `<tr><td>${escapeHTML(w.ringName)}</td><td>${escapeHTML(w.style)}</td><td>${w.age}</td><td>${w.inRing}</td><td>${w.popularity}</td></tr>`).join("")}</table>
-      <p class="muted">${res.report.roster} dans ton roster · ${res.report.freeAgents} agents libres · ${res.report.rivals} fédérations rivales · ${res.report.titles} titres.${start ? " La date du jeu passera à " + start + "." : ""}</p>` : ""}
+      <p class="muted">${res.report.roster} dans ton roster · ${res.report.freeAgents} agents libres · ${res.report.rivals} fédérations rivales · ${res.report.titles} titres · ${res.report.shows || 0} shows (weeklies + PPV) · ${res.report.broadcasters || 0} diffuseurs · ${res.report.rivalries || 0} rivalités · ${res.report.teams || 0} équipes/clans.${start ? " La date du jeu passera à " + start + "." : ""}</p>` : ""}
     </div>`;
   document.getElementById("tewFed").onchange = e => { cfg.fedId = e.target.value; renderTEW(); };
   document.getElementById("tewGender").onchange = e => { cfg.gender = e.target.value; renderTEW(); };

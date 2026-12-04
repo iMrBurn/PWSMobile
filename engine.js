@@ -638,9 +638,9 @@
   const RING = ["Storm", "Viper", "Titan", "Raven", "Echo", "Rex", "Nyx", "Blaze", "Havoc", "Onyx", "Phantom", "Saber"];
   const FINISHERS = ["Final Cut", "Black Out", "Dernier Round", "Sunset Driver", "Iron Bomb", "Eclipse"];
 
-  function generateSponsorOffers(rep, week, rng, exclude) {
+  function generateSponsorOffers(rep, week, rng, exclude, pool) {
     rng = rng || Math.random;
-    const names = SPONSORS.filter(n => !(exclude || []).includes(n));
+    const names = (pool && pool.length ? pool : SPONSORS).filter(n => !(exclude || []).includes(n));
     const count = rep >= 60 ? 3 : 2;
     const out = [];
     while (out.length < count && names.length) {

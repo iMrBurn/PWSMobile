@@ -3,7 +3,7 @@ const PICS = new Map();
 const picKey = s => String(s || "").split(/[\\/]/).pop().toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/[^a-z0-9]/g, "");
 function lookupPic(w) {
   if (!PICS.size) return "";
-  return PICS.get(picKey(w.pic)) || PICS.get(picKey(w.ringName)) || PICS.get(picKey(w.realName)) || "";
+  return PICS.get(picKey(w.pic)) || PICS.get(picKey(w.ringName)) || PICS.get(picKey(w.realName)) || PICS.get(picKey(w.name)) || "";
 }
 
 const idbReq = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -46,10 +46,18 @@ async function clearPics() {
 const IMG_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp" };
 async function toThumb(blob) {
   const bmp = await createImageBitmap(blob);
-  const s = Math.min(bmp.width, bmp.height);
   const c = document.createElement("canvas");
   c.width = c.height = 128;
-  c.getContext("2d").drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) * 0.12, s, s, 0, 0, 128, 128);
+  const ctx = c.getContext("2d");
+  const ratio = bmp.width / bmp.height;
+  if (ratio < 0.75 || ratio > 1.33) { // logos, ceintures : on garde tout le visuel
+    ctx.fillStyle = "#131826"; ctx.fillRect(0, 0, 128, 128);
+    const k = Math.min(128 / bmp.width, 128 / bmp.height);
+    ctx.drawImage(bmp, (128 - bmp.width * k) / 2, (128 - bmp.height * k) / 2, bmp.width * k, bmp.height * k);
+  } else {
+    const s = Math.min(bmp.width, bmp.height);
+    ctx.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) * 0.12, s, s, 0, 0, 128, 128);
+  }
   bmp.close && bmp.close();
   return c.toDataURL("image/jpeg", 0.7);
 }
