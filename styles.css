@@ -189,3 +189,17 @@ dialog form{margin:0}
   .stats-grid{grid-template-columns:repeat(4,1fr)}
   .quick-grid{grid-template-columns:repeat(4,1fr)}
 }
+/* --- Rapport de show v8 --- */
+.seg-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.stars{color:var(--amber);font-weight:800;letter-spacing:1px;white-space:nowrap}
+.crowd-bar{height:6px;border-radius:99px;background:#2a2a33;overflow:hidden;margin:8px 0}
+.crowd-bar i{display:block;height:100%;background:linear-gradient(90deg,#e43b45,#f0a830);border-radius:99px;animation:crowdIn .8s ease-out}
+@keyframes crowdIn{from{width:0}}
+.pbp{margin-top:6px}
+.pbp summary{cursor:pointer;color:#ff8b92;font-size:12px;font-weight:700}
+.pbp ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.beat{font-size:12.5px;line-height:1.4;color:#d4d4dc;padding-left:8px;border-left:2px solid var(--line)}
+.beat-t{color:var(--muted);font-weight:700;margin-right:4px}
+.beat-nearfall,.beat-magic{border-left-color:var(--amber);color:#ffe3a8}
+.beat-finish{border-left-color:var(--green);color:#c9f3d9;font-weight:600}
+.beat-heel,.beat-botch{border-left-color:var(--red)}

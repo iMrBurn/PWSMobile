@@ -329,6 +329,9 @@ function advanceSimulationDays(daysCount) {
         addFinanceEntry(`Salaires exclusifs (Sem. ${state.week})`, -exclusiveWages);
       }
 
+      state.rivalries.forEach(r => PWSEngine.rivalryWeeklyDecay(r, state.week));
+      state.wrestlers.forEach(w => PWSEngine.weeklyProgression(w));
+
       state.rivalPromotions.forEach(rp => {
         const delta = Math.floor(Math.random() * 3) - 1;
         rp.reputation = Math.max(10, Math.min(98, rp.reputation + delta));
@@ -970,13 +973,6 @@ document.getElementById("runShowBtn").onclick = () => {
 
     participants.forEach(w => usedWrestlers.add(w.id));
 
-    let baseSkill = 50;
-    if (seg.kind === "promo") {
-      baseSkill = participants.reduce((acc, w) => acc + (w.mic * 0.55 + w.charisma * 0.45), 0) / participants.length;
-    } else {
-      baseSkill = participants.reduce((acc, w) => acc + (w.inRing * 0.38 + w.psychology * 0.28 + w.charisma * 0.16 + w.popularity * 0.18), 0) / participants.length;
-    }
-
     const mtObj = state.matchTypes.find(m => m.id === seg.matchType);
     const titleObj = state.titles.find(t => t.id === seg.titleId);
     const rivObj = state.rivalries.find(r => r.id === seg.rivalryId);
@@ -986,14 +982,25 @@ document.getElementById("runShowBtn").onclick = () => {
 
     const bonusMomentum = Math.round((avgMomentum - 50) * 0.1);
     const bonusTitle = titleObj ? (titleObj.prestige * 0.1) : 0;
-    const bonusRivalry = rivObj ? (rivObj.heat * 0.12) : 0;
-    const bonusStip = (seg.kind === "match" && mtObj) ? mtObj.prestigeBonus : 0;
+    const bonusRivalry = rivObj ? (rivObj.heat * 0.08 + PWSEngine.rivalryStage(rivObj.heat).bonus) : 0;
     const bonusAgent = raObj ? Math.round((raObj.psychology - 60) * 0.2) : 0;
-    const fatiguePenalty = Math.round(participants.reduce((a, w) => a + (w.fatigue || 0), 0) / participants.length * 0.12);
-    const penaltyFinish = seg.finish === "dq" ? -6 : seg.finish === "distraction" ? -2 : 2;
-    const rng = Math.floor(Math.random() * 11) - 5;
+    const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent;
 
-    const segRating = Math.max(15, Math.min(100, Math.round(baseSkill + bonusMomentum + bonusTitle + bonusRivalry + bonusStip + bonusAgent + chemBonus - fatiguePenalty + penaltyFinish + rng)));
+    let sim;
+    if (seg.kind === "promo") {
+      sim = PWSEngine.simulatePromo({ participants, bonus: extBonus, chemistry: chemBonus });
+    } else {
+      const sides = seg.matchType === "triple" ? [[seg.w1], [seg.w2], [seg.w3]]
+        : seg.matchType === "tag" ? [[seg.w1, seg.w3], [seg.w2, seg.w4]]
+        : [[seg.w1], [seg.w2]];
+      const sideObjs = sides.map(s => s.map(id => state.wrestlers.find(w => w.id === id)).filter(Boolean));
+      const winnerIdx = seg.winnerSide === "A" ? 0 : seg.winnerSide === "B" ? 1 : seg.winnerSide === "C" && sideObjs[2] ? 2 : null;
+      sim = PWSEngine.simulateMatch({
+        sides: sideObjs, winnerSide: winnerIdx, finish: seg.finish, duration: seg.duration,
+        matchType: mtObj, bonus: extBonus, chemistry: chemBonus, titleBonus: titleObj ? 4 : 0
+      });
+    }
+    const segRating = sim.rating;
     const weight = isMainEvent ? 2 : 1;
     totalWeightedScore += segRating * weight;
     totalWeight += weight;
@@ -1031,11 +1038,11 @@ document.getElementById("runShowBtn").onclick = () => {
         }
       });
 
-      const risk = (mtObj?.injuryRisk || 5) + Math.round(fatiguePenalty / 2);
-      participants.forEach(w => {
-        if (Math.random() * 100 < risk * 0.35) {
-          w.injuryWeeks = Math.floor(Math.random() * 4) + 2;
-          injuryNote += ` 🏥 ${w.ringName} s'est blessé (${w.injuryWeeks} sem.) !`;
+      sim.injuries.forEach(inj => {
+        const w = state.wrestlers.find(x => x.id === inj.id);
+        if (w) {
+          w.injuryWeeks = inj.weeks;
+          injuryNote += ` 🏥 ${inj.text} !`;
         }
       });
 
@@ -1085,7 +1092,10 @@ document.getElementById("runShowBtn").onclick = () => {
       });
     }
 
-    if (rivObj) rivObj.heat = Math.min(100, rivObj.heat + (segRating >= 70 ? 14 : 9));
+    if (rivObj) {
+      rivObj.heat = Math.min(100, rivObj.heat + (segRating >= 70 ? 14 : 9));
+      rivObj.lastBookedWeek = state.week;
+    }
 
     state.promises.forEach(p => {
       if (p.status !== "active") return;
@@ -1103,10 +1113,16 @@ document.getElementById("runShowBtn").onclick = () => {
 
     const chemTag = chemBonus >= 5 ? " · ✨ Bonne alchimie" : chemBonus <= -4 ? " · ⚠ Mauvaise alchimie" : "";
     const outcomeText = winnerIds.length ? `Vainqueur : <strong>${escapeHTML(winnerIds.map(wName).join(" & "))}</strong>` : "Angle / Sans décision";
+    const beatsHTML = (sim.beats || []).map(b => `<li class="beat beat-${b.type}"><span class="beat-t">${b.t}'</span> ${escapeHTML(b.text)}</li>`).join("");
     reportHTML.push(`
       <div class="segment-res">
-        <strong>${isMainEvent ? "★ MAIN EVENT · " : ""}${escapeHTML(formatSegmentTitle(seg))} — ${segRating}/100</strong>
-        <p>${outcomeText} (${escapeHTML(seg.finish)})${chemTag}${escapeHTML(injuryNote)}</p>
+        <div class="seg-head">
+          <strong>${isMainEvent ? "★ MAIN EVENT · " : ""}${escapeHTML(formatSegmentTitle(seg))}</strong>
+          <span class="stars" title="${segRating}/100">${sim.starsLabel}</span>
+        </div>
+        <div class="crowd-bar" title="Chaleur du public"><i style="width:${sim.crowd.heat}%"></i></div>
+        <p>${outcomeText} (${escapeHTML(seg.finish)}) · ${escapeHTML(sim.crowd.label)}${chemTag}${sim.botch ? " · ⚠ Accroc" : ""}${sim.magic ? " · ✨ Moment magique" : ""}${escapeHTML(injuryNote)}</p>
+        <details class="pbp"><summary>Déroulé du match</summary><ul>${beatsHTML}</ul></details>
       </div>
     `);
   });
@@ -1171,12 +1187,17 @@ document.getElementById("simulateBtn").onclick = () => {
   const out = document.getElementById("matchResult");
   document.getElementById("quickMatchDialog").close();
   if (!a || !b || a.id === b.id) { out.classList.remove("hidden"); out.innerHTML = "<h3>Deux catcheurs différents requis</h3>"; return; }
-  const score = w => w.inRing * 0.3 + w.psychology * 0.25 + w.charisma * 0.2 + w.popularity * 0.25 + (Math.random() * 20 - 10);
-  const winner = score(a) >= score(b) ? a : b;
-  const loser = winner.id === a.id ? b : a;
-  const rating = Math.min(100, Math.max(20, Math.round((overallOf(a) + overallOf(b)) / 2 + (Math.random() * 14 - 7))));
+  const dur = +document.getElementById("matchDuration").value || 10;
+  const winIdx = (a.inRing * 0.3 + a.psychology * 0.25 + a.charisma * 0.2 + a.popularity * 0.25 + Math.random() * 20) >=
+                 (b.inRing * 0.3 + b.psychology * 0.25 + b.charisma * 0.2 + b.popularity * 0.25 + Math.random() * 20) ? 0 : 1;
+  const sim = PWSEngine.simulateMatch({ sides: [[a], [b]], winnerSide: winIdx, finish: "clean", duration: dur, chemistry: getChemistry(a.id, b.id) });
+  const beatsHTML = sim.beats.map(x => `<li class="beat beat-${x.type}"><span class="beat-t">${x.t}'</span> ${escapeHTML(x.text)}</li>`).join("");
   out.classList.remove("hidden");
-  out.innerHTML = `<div class="eyebrow">EXHIBITION · ${document.getElementById("matchDuration").value} MIN</div><h3>Vainqueur : ${escapeHTML(winner.ringName)}</h3><p>${escapeHTML(winner.ringName)} bat ${escapeHTML(loser.ringName)} (${escapeHTML(winner.finisher)}). Note : <strong>${rating}/100</strong></p>`;
+  out.innerHTML = `<div class="eyebrow">EXHIBITION · ${dur} MIN</div>
+    <h3>${escapeHTML(sim.winnerNames)} l'emporte <span class="stars">${sim.starsLabel}</span></h3>
+    <div class="crowd-bar"><i style="width:${sim.crowd.heat}%"></i></div>
+    <p>Note : <strong>${sim.rating}/100</strong> · ${escapeHTML(sim.crowd.label)}</p>
+    <details class="pbp" open><summary>Déroulé du match</summary><ul>${beatsHTML}</ul></details>`;
 };
 
 // UNIVERS : MARCHÉ, TITRES, RIVALITÉS, PROMESSES, RIVAUX & ÉQUIPES
