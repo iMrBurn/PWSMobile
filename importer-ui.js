@@ -64,8 +64,14 @@ async function openImporter(file) {
     const isText = /\.(json|csv|txt)$/i.test(file.name);
     const db = await PWSImporter.readDatabase(isText ? { name: file.name, text: new TextDecoder().decode(buffer) } : { name: file.name, buffer }, importerEnv());
     if (!Object.keys(db.tables).length) throw new Error("Aucune table lisible dans ce fichier.");
-    const g = PWSImporter.guessTables(db);
     IMP.db = db; IMP.file = file;
+    if (PWSImporter.isTEW(db)) {
+      const feds = PWSImporter.tewFeds(db);
+      IMP.tew = { feds, cfg: { fedId: feds[0] ? feds[0].id : "", rosterSize: 24, maxTotal: 300, gender: "all", name: "TEW" } };
+      return renderTEW();
+    }
+    IMP.tew = null;
+    const g = PWSImporter.guessTables(db);
     IMP.cfg = {
       name: file.name.replace(/\.[^.]+$/, ""),
       workerTable: g.worker || Object.keys(db.tables)[0], companyTable: g.company || "", titleTable: g.title || "", contractTable: g.contract || "",
@@ -80,6 +86,7 @@ async function openImporter(file) {
 
 function renderImporter() {
   const { db, cfg } = IMP;
+  document.getElementById("impSchema").style.display = "";
   const body = document.getElementById("impBody");
   const tnames = Object.keys(db.tables);
   const opt = (list, sel, none) => (none ? `<option value="">${none}</option>` : "") + list.map(n => `<option value="${escapeHTML(n)}" ${n === sel ? "selected" : ""}>${escapeHTML(n)}</option>`).join("");
@@ -115,21 +122,20 @@ function renderImporter() {
 
   body.innerHTML = `
     <div class="rp-card">
-      <h3>Tables détectées</h3>
-      <p class="muted">${tnames.length} table(s) · format ${db.source}</p>
+      <h3>${IMP.result ? "✅ Base reconnue" : "⚠️ À vérifier"}</h3>
+      <p class="muted">${IMP.result ? `${IMP.result.report.workers} talents trouvés. Choisis ta fédération ci-dessous (facultatif) puis appuie sur « Importer ».` : "Je n'ai pas tout reconnu. Ouvre « Réglages avancés » ou appuie sur « Schéma » et envoie-moi le texte copié."}</p>
       <label>Talents<select id="impWorkerTable">${opt(tnames, cfg.workerTable)}</select></label>
       <label>Fédérations<select id="impCompanyTable">${opt(tnames, cfg.companyTable, "— aucune —")}</select></label>
       <label>Titres<select id="impTitleTable">${opt(tnames, cfg.titleTable, "— aucun —")}</select></label>
       <label>Contrats<select id="impContractTable">${opt(tnames, cfg.contractTable, "— aucun —")}</select></label>
       ${companyOptions}
     </div>
-    <div class="rp-card" style="margin-top:12px">
-      <h3>Colonnes</h3>
+    <details class="rp-card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Réglages avancés (colonnes)</summary>
       ${single("ringName", "Nom de ring")}${single("realName", "Nom réel")}${single("age", "Âge")}${single("birth", "Date de naissance")}
       ${single("alignment", "Face / Heel")}${single("style", "Style")}${single("finisher", "Finisher")}${single("status", "Statut (retraités ignorés)")}${single("id", "Identifiant")}
       ${multi("inRing", "Compétences in-ring (moyenne des 3 meilleures)")}${multi("psychology", "Psychologie")}${multi("charisma", "Charisme")}${multi("mic", "Micro")}${multi("stamina", "Endurance")}${multi("popularity", "Popularité (meilleure valeur)")}
       <div class="two-col"><label>Taille du roster<input id="impRoster" type="number" min="4" max="40" value="${cfg.rosterSize}"></label><label>Agents libres max<input id="impMax" type="number" min="20" max="600" value="${cfg.maxTotal}"></label></div>
-    </div>
+    </details>
     <div class="rp-card" style="margin-top:12px"><h3>Aperçu</h3>${warn}${preview}<pre id="impSchemaBox" class="imp-schema hidden"></pre></div>`;
 
   const rerender = () => renderImporter();
@@ -156,5 +162,47 @@ function renderImporter() {
     if (!confirm(`Charger « ${cfg.name} » ? Cela remplacera le monde actuel (ta sauvegarde actuelle sera perdue : pense à l'exporter).`)) return;
     document.getElementById("importDialog").close();
     applyImportedDatabase(IMP.result.db, cfg.name);
+  };
+}
+
+// Mode simplifié pour une base TEW IX : 1 choix (ta fédération) puis Importer.
+function renderTEW() {
+  const { db } = IMP, { feds, cfg } = IMP.tew;
+  const body = document.getElementById("impBody");
+  const start = PWSImporter.tewStartDate(db);
+  let res = null, err = "";
+  try { res = PWSImporter.buildTEW(db, cfg); } catch (e) { err = e.message; }
+  IMP.result = res;
+  document.getElementById("impGo").disabled = !res;
+  document.getElementById("impSchema").style.display = "none";
+  const rows = res ? res.db.starterRoster.slice(0, 8) : [];
+  body.innerHTML = `
+    <div class="rp-card">
+      <h3>✅ Base TEW reconnue</h3>
+      <p class="muted">${escapeHTML(String((db.tables.tblInfo?.rows[0]?.Title) || "Base TEW"))}${start ? " · départ " + start : ""}</p>
+      <label>Ta fédération
+        <select id="tewFed">${feds.map(f => `<option value="${f.id}" ${String(f.id) === String(cfg.fedId) ? "selected" : ""}>${escapeHTML(f.name)} (${f.count} talents)</option>`).join("")}</select>
+      </label>
+      <label>Catcheurs
+        <select id="tewGender"><option value="all">Hommes et femmes</option><option value="male" ${cfg.gender === "male" ? "selected" : ""}>Hommes</option><option value="female" ${cfg.gender === "female" ? "selected" : ""}>Femmes</option></select>
+      </label>
+      <label>Taille du roster
+        <select id="tewRoster">${[16, 24, 32, 40].map(n => `<option value="${n}" ${n === cfg.rosterSize ? "selected" : ""}>${n} talents</option>`).join("")}</select>
+      </label>
+    </div>
+    <div class="rp-card" style="margin-top:12px"><h3>Aperçu</h3>
+      ${err ? `<p class="insight insight-warn">⚠️ ${escapeHTML(err)}</p>` : ""}
+      ${res ? `<table class="imp-table"><tr><th>Nom</th><th>Style</th><th>Âge</th><th>IR</th><th>Pop</th></tr>${rows.map(w => `<tr><td>${escapeHTML(w.ringName)}</td><td>${escapeHTML(w.style)}</td><td>${w.age}</td><td>${w.inRing}</td><td>${w.popularity}</td></tr>`).join("")}</table>
+      <p class="muted">${res.report.roster} dans ton roster · ${res.report.freeAgents} agents libres · ${res.report.rivals} fédérations rivales · ${res.report.titles} titres.${start ? " La date du jeu passera à " + start + "." : ""}</p>` : ""}
+    </div>`;
+  document.getElementById("tewFed").onchange = e => { cfg.fedId = e.target.value; renderTEW(); };
+  document.getElementById("tewGender").onchange = e => { cfg.gender = e.target.value; renderTEW(); };
+  document.getElementById("tewRoster").onchange = e => { cfg.rosterSize = +e.target.value; renderTEW(); };
+  document.getElementById("impGo").onclick = () => {
+    if (!IMP.result) return;
+    const f = feds.find(x => String(x.id) === String(cfg.fedId));
+    if (!confirm(`Charger la base TEW avec ${f ? f.name : "cette fédération"} ? Cela remplacera le monde actuel (exporte ta sauvegarde avant si besoin).`)) return;
+    document.getElementById("importDialog").close();
+    applyImportedDatabase(IMP.result.db, `TEW — ${f ? f.name : ""}`);
   };
 }
