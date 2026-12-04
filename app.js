@@ -863,6 +863,7 @@ function wName(id) {
 }
 
 function formatSegmentTitle(seg) {
+  if (seg.kind === "angle") return `Angle : ${state.angleTemplates.find(t => t.id === seg.angleId)?.name || "Segment"} — ${wName(seg.w1)} & ${wName(seg.w2)}`;
   if (seg.kind === "promo") return `Angle Promo : ${wName(seg.w1)} & ${wName(seg.w2)}`;
   if (seg.kind === "brawl") return `Angle Bagarre : ${wName(seg.w1)} vs ${wName(seg.w2)}`;
   const mt = state.matchTypes.find(m => m.id === seg.matchType);
@@ -915,7 +916,7 @@ document.getElementById("segmentForm").addEventListener("submit", e => {
     id: crypto.randomUUID(), kind: f.get("kind"), matchType: f.get("matchType"),
     duration: +f.get("duration"), w1: f.get("w1"), w2: f.get("w2"), w3: f.get("w3"), w4: f.get("w4"),
     roadAgentId: f.get("roadAgentId"), winnerSide: f.get("winnerSide"),
-    finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId")
+    finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId"), angleId: f.get("angleId") || ""
   };
   if (seg.w1 === seg.w2) return alert("Sélectionne deux catcheurs différents.");
   show.card = show.card || [];
@@ -959,7 +960,7 @@ document.getElementById("runShowBtn").onclick = () => {
     const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent;
 
     let sim;
-    if (seg.kind === "promo") {
+    if (seg.kind === "promo" || seg.kind === "angle") {
       sim = PWSEngine.simulatePromo({ participants, bonus: extBonus, chemistry: chemBonus });
     } else {
       const sides = seg.matchType === "triple" ? [[seg.w1], [seg.w2], [seg.w3]]
@@ -1059,7 +1060,12 @@ document.getElementById("runShowBtn").onclick = () => {
 
         titleObj.titleMatches.unshift(titleMatchEntry);
       }
-    } else if (seg.kind === "promo") {
+    } else if (seg.kind === "promo" || seg.kind === "angle") {
+      const tpl = seg.kind === "angle" ? state.angleTemplates.find(t => t.id === seg.angleId) : null;
+      if (tpl) {
+        participants.forEach(w => { w.popularity = Math.min(100, (w.popularity || 40) + (tpl.popGain || 0)); });
+        if (rivObj) rivObj.heat = Math.min(100, rivObj.heat + (tpl.heatGain || 0));
+      }
       participants.forEach(w => {
         w.momentum = Math.max(0, Math.min(100, (w.momentum ?? 50) + (segRating >= 70 ? 5 : -2)));
       });
@@ -1074,6 +1080,9 @@ document.getElementById("runShowBtn").onclick = () => {
       if (p.status !== "active") return;
       if (p.type === "title_shot" && titleObj && participants.some(x => x.id === p.wrestlerId)) p.status = "kept";
       if (p.type === "main_event" && isMainEvent && participants.some(x => x.id === p.wrestlerId)) p.status = "kept";
+      if (p.type === "match_vs" && seg.kind === "match" && participants.some(x => x.id === p.wrestlerId) && participants.some(x => x.id === p.targetId)) p.status = "kept";
+      if (p.type === "beat" && winnerIds.includes(p.wrestlerId) && loserIds.includes(p.targetId)) p.status = "kept";
+      if (p.type === "title_win" && titleObj && winnerIds.includes(p.wrestlerId) && titleObj.holderId === p.wrestlerId) p.status = "kept";
       if (p.type === "wins_2" && winnerIds.includes(p.wrestlerId)) {
         p.progress = (p.progress || 0) + 1;
         if (p.progress >= 2) p.status = "kept";
@@ -1190,6 +1199,10 @@ document.querySelectorAll("#universeTabs .seg").forEach(btn => {
 function promiseLabel(p) {
   if (p.type === "title_shot") return "Match de titre";
   if (p.type === "main_event") return "Main Event";
+  if (p.type === "match_vs") return `Match contre ${wName(p.targetId)}`;
+  if (p.type === "beat") return `Battre ${wName(p.targetId)}`;
+  if (p.type === "title_win") return "Remporter un titre";
+  if (p.type === "push") return "Un push (momentum 70+)";
   return `2 victoires (${p.progress || 0}/2)`;
 }
 
@@ -1740,7 +1753,11 @@ function applyImportedDatabase(db, labelName) {
     }));
   }
 
+  if (!nextState.recurringShows.length) {
+    nextState.recurringShows.push({ id: crypto.randomUUID(), name: `${nextState.promotion.abbr} Weekly TV`, type: "TV", intervalDays: 7, nextDate: nextState.currentDate, venue: "Arène locale", capacity: 3000, ticketPrice: 30 });
+  }
   state = nextState;
+  syncRecurringShows();
   save();
   alert(`Database "${state.dbName}" chargée (${state.wrestlers.length} talents, ${state.titles.length} titres).`);
 }
@@ -1767,10 +1784,11 @@ document.getElementById("exportDbBtn").onclick = () => {
 
 const importDbEl = document.getElementById("importDbFile");
 if (importDbEl) {
-  importDbEl.setAttribute("accept", ".json,.csv,application/json,text/csv");
+  importDbEl.removeAttribute("accept");
   importDbEl.onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
+    if (typeof openImporter === "function") { openImporter(file); e.target.value = ""; return; }
     try {
       const content = await file.text();
       if (file.name.toLowerCase().endsWith(".csv")) {

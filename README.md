@@ -19,6 +19,12 @@
 - **Gestion** : sponsors, renégociation de contrats, offres de rivales, agents libres générés, actualités
 - Tutoriel, 4 thèmes, config Capacitor (Android/iOS)
 
+## Nouveautés v10 — import de bases et fonctions « façon PC »
+- **Import universel** (Gestion → Importer une base) : Pro Wrestling Sim `.db` (SQLite), TEW `.mdb` (Access, via « Create MDB File » de TEW), JSON, CSV. Détection automatique des tables/colonnes, mapping modifiable, aperçu, bouton « Schéma » pour diagnostiquer une base inconnue.
+- Conversion des compétences TEW (Brawling, Mat Work, Aerial, Micro, Charisme, Endurance, Popularité par région…) vers les stats du jeu, style déduit, âge calculé, roster repris depuis les contrats d'une fédération.
+- **Demandes des talents** (match contre X, battre X, push, titre) → promesses ; **événements aléatoires** ; **angles à templates**.
+- Limites : les images ne sont pas importées ; le lecteur `.mdb` n'a pas pu être testé sur un vrai fichier TEW ; les codes numériques TEW (style, alignement) ne sont pas traduits.
+
 ## Déploiement
 - **Web (PWA)** : GitHub Pages via `.github/workflows/pages.yml` (à chaque push sur `main`).
 - **Android** : `npm install && npm run cap:add:android`, ouvrir `android/` dans Android Studio — ou lancer le workflow « Android debug APK » (non testé) depuis l'onglet Actions.

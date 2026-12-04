@@ -111,7 +111,11 @@ const DEFAULT_DATABASE = {
     { id: "promo_faceoff", name: "Face-à-face au micro", heatGain: 10, popGain: 1 },
     { id: "contract_signing", name: "Signature de contrat", heatGain: 12, popGain: 1 },
     { id: "backstage_attack", name: "Attaque / Embuscade", heatGain: 14, popGain: 2 },
-    { id: "title_challenge", name: "Défi de championnat", heatGain: 11, popGain: 1 }
+    { id: "title_challenge", name: "Défi de championnat", heatGain: 11, popGain: 1 },
+    { id: "run_in", name: "Intervention surprise", heatGain: 13, popGain: 2 },
+    { id: "press_conf", name: "Conférence de presse", heatGain: 9, popGain: 1 },
+    { id: "mind_games", name: "Guerre psychologique", heatGain: 8, popGain: 0 },
+    { id: "tribute", name: "Hommage / Célébration", heatGain: 4, popGain: 3 }
   ],
   starterTeams: [
     { name: "The Syndicate", members: ["Damian Vance", "Viktor Korolev"], type: "Tag" }

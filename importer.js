@@ -1,0 +1,364 @@
+/* PWS Mobile — importeur de bases de données (Pro Wrestling Sim .db SQLite, TEW .mdb Access, JSON, CSV)
+ *
+ * Les schémas réels des jeux varient selon les versions : l'importeur lit n'importe quelle table,
+ * devine les colonnes utiles par leurs noms, puis laisse l'utilisateur corriger le mapping.
+ * Partie « pure » testable dans Node ; les lecteurs de fichiers reçoivent leurs bibliothèques en paramètre.
+ */
+(function (root) {
+  "use strict";
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const norm = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const getEngine = () => root.PWSEngine || (typeof require !== "undefined" ? require("./engine.js") : null);
+
+  // ----------------------------------------------------------- LECTURE
+  const MAX_ROWS = 30000;
+
+  function sniff(buffer) {
+    const u = new Uint8Array(buffer.slice ? buffer.slice(0, 32) : buffer);
+    const head = String.fromCharCode(...u);
+    if (head.startsWith("SQLite format 3")) return "sqlite";
+    if (head.includes("Standard Jet DB") || head.includes("Standard ACE DB")) return "mdb";
+    return "unknown";
+  }
+
+  function tablesFromJSON(data) {
+    const tables = {};
+    const add = (name, arr) => {
+      if (!Array.isArray(arr) || !arr.length || typeof arr[0] !== "object") return;
+      const cols = [...new Set(arr.flatMap(o => Object.keys(o)))];
+      tables[name] = { columns: cols, rows: arr.slice(0, MAX_ROWS) };
+    };
+    if (Array.isArray(data)) add("data", data);
+    else Object.entries(data || {}).forEach(([k, v]) => add(k, v));
+    return tables;
+  }
+
+  function tablesFromCSV(text) {
+    const lines = text.split(/\r?\n/).filter(l => l.trim());
+    if (lines.length < 2) return {};
+    const sep = lines[0].includes(";") ? ";" : lines[0].includes("\t") ? "\t" : ",";
+    const split = l => l.split(sep).map(c => c.trim().replace(/^"|"$/g, ""));
+    const headers = split(lines[0]);
+    const rows = lines.slice(1).map(l => { const c = split(l); const o = {}; headers.forEach((h, i) => (o[h] = c[i] ?? "")); return o; });
+    return { csv: { columns: headers, rows } };
+  }
+
+  /** env : { initSqlJs, MDBReader, Buffer } (fournis par le navigateur ou par les tests). */
+  async function readDatabase(file, env) {
+    const kind = file.buffer ? sniff(file.buffer) : "unknown";
+    if (kind === "sqlite") {
+      const SQL = await env.initSqlJs();
+      const db = new SQL.Database(new Uint8Array(file.buffer));
+      const names = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")[0]?.values.flat() || [];
+      const tables = {};
+      names.forEach(n => {
+        const res = db.exec(`SELECT * FROM "${n.replace(/"/g, '""')}" LIMIT ${MAX_ROWS}`)[0];
+        if (!res) { tables[n] = { columns: db.exec(`PRAGMA table_info("${n.replace(/"/g, '""')}")`)[0]?.values.map(r => r[1]) || [], rows: [] }; return; }
+        tables[n] = { columns: res.columns, rows: res.values.map(v => Object.fromEntries(res.columns.map((c, i) => [c, v[i]]))) };
+      });
+      db.close();
+      return { source: "sqlite", tables };
+    }
+    if (kind === "mdb") {
+      let reader;
+      try { reader = new env.MDBReader(env.Buffer.from(new Uint8Array(file.buffer))); }
+      catch (e) {
+        throw new Error(/password|encrypt|decrypt/i.test(String(e && e.message))
+          ? "Cette base Access est protégée par mot de passe. Dans TEW, utilise Options → « Create MDB File » pour générer une version non protégée."
+          : "Fichier Access illisible : " + (e && e.message));
+      }
+      const tables = {};
+      reader.getTableNames().forEach(n => {
+        const t = reader.getTable(n);
+        tables[n] = { columns: t.getColumnNames(), rows: t.getData().slice(0, MAX_ROWS) };
+      });
+      return { source: "mdb", tables };
+    }
+    const text = file.text ?? (file.buffer ? new TextDecoder().decode(file.buffer) : "");
+    if (/\.csv$/i.test(file.name || "")) return { source: "csv", tables: tablesFromCSV(text) };
+    try { return { source: "json", tables: tablesFromJSON(JSON.parse(text)) }; }
+    catch { throw new Error("Format non reconnu : utilise un fichier .db (Pro Wrestling Sim), .mdb (TEW), .json ou .csv."); }
+  }
+
+  // ------------------------------------------------------ DÉTECTION
+  const INRING = ["brawling", "puroresu", "hardcore", "matwork", "mat", "chainwrestling", "chain", "submissions", "submission", "aerial", "technical", "technique", "inring", "workrate", "wrestling", "basics", "power", "strikes", "highflying", "flying", "grappling", "flashiness"];
+  const GROUPS = {
+    "High-flyer": ["aerial", "highflying", "flying", "flashiness"],
+    Powerhouse: ["power", "toughness"],
+    Technicien: ["matwork", "mat", "chainwrestling", "chain", "submissions", "submission", "technical", "technique", "grappling"],
+    Brawler: ["brawling", "hardcore", "puroresu", "strikes"]
+  };
+  const FIELD_CANDIDATES = {
+    ringName: ["ringname", "shortname", "name", "workername", "wrestlername", "fullname", "nickname"],
+    realName: ["realname", "legalname", "fullname", "birthname"],
+    age: ["age"],
+    birth: ["dob", "birthdate", "dateofbirth", "born", "birthday", "birth", "yearofbirth", "birthyear"],
+    alignment: ["alignment", "disposition", "facheel", "faceheel", "gimmicktype"],
+    style: ["style", "wrestlingstyle", "workerstyle"],
+    finisher: ["finisher", "finishingmove", "finish", "signaturemove"],
+    gimmick: ["gimmick", "character", "persona"],
+    status: ["status", "active", "retired"],
+    id: ["uid", "id", "workerid", "workeruid", "wrestlerid", "rowid"]
+  };
+  const STAT_CANDIDATES = {
+    psychology: ["psychology", "ringpsychology", "psych"],
+    charisma: ["charisma", "starquality", "presence"],
+    mic: ["microphone", "mic", "promo", "micwork", "talking", "promoskill"],
+    stamina: ["stamina", "endurance", "cardio", "athleticism"]
+  };
+
+  const findCol = (cols, cands) => {
+    const n = cols.map(c => ({ c, n: norm(c) }));
+    for (const cand of cands) { const h = n.find(x => x.n === cand); if (h) return h.c; }
+    return null;
+  };
+
+  function detectWorkerMapping(columns) {
+    const m = {};
+    ["ringName", "realName", "age", "birth", "alignment", "style", "finisher", "gimmick", "status", "id"].forEach(k => (m[k] = findCol(columns, FIELD_CANDIDATES[k]) || ""));
+    // Éviter que realName = ringName
+    if (m.realName && m.realName === m.ringName) m.realName = "";
+    m.inRing = columns.filter(c => INRING.includes(norm(c)));
+    Object.entries(STAT_CANDIDATES).forEach(([k, cands]) => {
+      const hits = columns.filter(c => cands.includes(norm(c)));
+      m[k] = hits.length ? [hits[0]] : [];
+    });
+    m.popularity = columns.filter(c => /^pop(ularity)?($|[^a-z])/i.test(String(c)) || ["popularity", "overness", "pop"].includes(norm(c)) || /^popularity/i.test(norm(c)));
+    return m;
+  }
+
+  function guessTables(db) {
+    const names = Object.keys(db.tables);
+    const best = (score) => {
+      let top = null, ts = 0;
+      names.forEach(n => { const s = score(n, db.tables[n]); if (s > ts) { ts = s; top = n; } });
+      return top;
+    };
+    const rowsBonus = t => Math.min(t.rows.length / 100, 5);
+    return {
+      worker: best((n, t) => {
+        const k = norm(n); let s = 0;
+        if (/worker|wrestler|talent|roster/.test(k)) s += 10;
+        if (/relation|contract|history|injur|skill|stat|attribute|setting|log|news|event|team|match|show|title|belt|promotion|company|gimmick/.test(k)) s -= 15;
+        const m = detectWorkerMapping(t.columns);
+        if (m.inRing.length >= 3) s += 8;
+        if (m.ringName) s += 3;
+        return s > 0 ? s + rowsBonus(t) : 0;
+      }),
+      company: best((n, t) => {
+        const k = norm(n); let s = 0;
+        if (/compan|promotion|federation|fed$/.test(k)) s += 10;
+        if (/relation|contract|history|tv|show|event|belt|title|worker|stat|region|broadcast/.test(k)) s -= 15;
+        if (findCol(t.columns, ["name", "companyname", "promotionname", "fullname"])) s += 3;
+        return s > 0 ? s + rowsBonus(t) : 0;
+      }),
+      title: best((n, t) => {
+        const k = norm(n); let s = 0;
+        if (/title|belt|champion/.test(k)) s += 10;
+        if (/history|reign|match|worker|relation|stat/.test(k)) s -= 15;
+        if (findCol(t.columns, ["name", "titlename", "beltname"])) s += 3;
+        return s > 0 ? s + rowsBonus(t) : 0;
+      }),
+      contract: best((n, t) => {
+        const k = norm(n);
+        if (!/contract/.test(k)) return 0;
+        const w = findCol(t.columns, ["workeruid", "workerid", "worker", "wrestlerid"]);
+        const c = findCol(t.columns, ["companyuid", "companyid", "company", "promotionid", "promotion"]);
+        return w && c ? 10 + rowsBonus(t) : 0;
+      })
+    };
+  }
+
+  // ------------------------------------------------------- CONVERSION
+  const num = v => {
+    if (v === null || v === undefined || v === "") return NaN;
+    if (v instanceof Date) return v.getTime();
+    if (typeof v === "boolean") return v ? 1 : 0;
+    const n = Number(String(v).replace(",", "."));
+    return Number.isFinite(n) ? n : NaN;
+  };
+
+  function colScale(rows, col) {
+    let max = 0;
+    for (const r of rows) { const v = num(r[col]); if (Number.isFinite(v) && v > max) max = v; }
+    return max > 0 && max <= 10 ? 10 : max > 10 && max <= 20 ? 5 : 1;
+  }
+
+  function convertWorkers(rows, mapping, opts) {
+    opts = opts || {};
+    const refYear = opts.refYear || new Date().getFullYear();
+    const Eng = getEngine();
+    const cols = [...mapping.inRing, ...mapping.psychology, ...mapping.charisma, ...mapping.mic, ...mapping.stamina, ...mapping.popularity];
+    const scale = {};
+    cols.forEach(c => (scale[c] = colScale(rows, c)));
+    const sc = (r, c) => { const v = num(r[c]); return Number.isFinite(v) ? clamp(v * scale[c], 0, 100) : NaN; };
+    const vals = (r, list) => list.map(c => sc(r, c)).filter(Number.isFinite);
+    const avgOf = a => a.reduce((x, y) => x + y, 0) / a.length;
+
+    const out = [];
+    for (const r of rows) {
+      const name = String(r[mapping.ringName] ?? "").trim();
+      if (!name) continue;
+      if (mapping.status) {
+        const st = norm(r[mapping.status]);
+        if (/retired|deceased|outofthebusiness|nonwrestler|hiatus|inactive/.test(st)) continue;
+      }
+      const ir = vals(r, mapping.inRing).sort((a, b) => b - a);
+      const inRing = ir.length ? Math.round(avgOf(ir.slice(0, 3))) : 60;
+      const take = (list, fb) => { const v = vals(r, list); return v.length ? Math.round(avgOf(v)) : fb; };
+      const pops = vals(r, mapping.popularity);
+      const popularity = pops.length ? Math.round(Math.max(...pops)) : 40;
+
+      let age = num(r[mapping.age]);
+      if (!Number.isFinite(age) && mapping.birth) {
+        const b = r[mapping.birth];
+        const d = b instanceof Date ? b : new Date(b);
+        const y = !isNaN(d) ? d.getFullYear() : num(b);
+        if (Number.isFinite(y) && y > 1900 && y < 2100) age = refYear - y;
+      }
+      age = Number.isFinite(age) && age >= 16 && age <= 80 ? Math.round(age) : 28;
+
+      const alignRaw = String(r[mapping.alignment] ?? "");
+      const alignment = /heel|bad|villain/i.test(alignRaw) ? "Heel" : /tween/i.test(alignRaw) ? "Tweener" : "Face";
+
+      // Style : texte si lisible, sinon déduit des compétences
+      let style = String(r[mapping.style] ?? "").trim();
+      if (!style || /^-?\d+$/.test(style)) {
+        let bestG = "Polyvalent", bestV = 50;
+        Object.entries(GROUPS).forEach(([g, keys]) => {
+          const used = mapping.inRing.filter(c => keys.includes(norm(c)));
+          const v = vals(r, used);
+          if (v.length && avgOf(v) > bestV) { bestV = avgOf(v); bestG = g; }
+        });
+        style = bestG;
+      }
+
+      const w = {
+        ringName: name,
+        realName: mapping.realName ? String(r[mapping.realName] ?? "").trim() : "",
+        gimmick: mapping.gimmick && !/^-?\d+$/.test(String(r[mapping.gimmick] ?? "")) ? String(r[mapping.gimmick] ?? "").trim() : "",
+        finisher: mapping.finisher ? String(r[mapping.finisher] ?? "").trim() || "Finisher" : "Finisher",
+        age, alignment, style, role: "Wrestler",
+        inRing, psychology: take(mapping.psychology, Math.round(inRing * 0.9)),
+        charisma: take(mapping.charisma, 60), mic: take(mapping.mic, 55), stamina: take(mapping.stamina, 65),
+        popularity, morale: 80, _srcId: mapping.id ? r[mapping.id] : undefined
+      };
+      if (Eng) w.askingPay = Eng.contractAsk(w, 26);
+      out.push(w);
+    }
+    return out;
+  }
+
+  const overallOf = w => (w.inRing + w.psychology + w.charisma + w.mic + w.stamina) / 5 + w.popularity * 0.3;
+
+  function convertCompanies(table, tmap) {
+    if (!table) return [];
+    const cols = table.columns;
+    const name = findCol(cols, ["name", "companyname", "promotionname", "fullname"]);
+    const abbr = findCol(cols, ["abbreviation", "abbr", "shortname", "initials", "acronym"]);
+    const pop = findCol(cols, ["popularity", "pop", "prestige", "size"]);
+    const style = findCol(cols, ["style", "type"]);
+    const id = findCol(cols, ["uid", "id", "companyid", "companyuid"]);
+    if (!name) return [];
+    const maxPop = Math.max(...table.rows.map(r => num(r[pop])).filter(Number.isFinite), 0);
+    const scale = maxPop > 0 && maxPop <= 10 ? 10 : 1;
+    return table.rows.filter(r => String(r[name] ?? "").trim()).map(r => {
+      const nm = String(r[name]).trim();
+      const ab = abbr ? String(r[abbr] ?? "").trim() : "";
+      return {
+        _srcId: id ? r[id] : undefined,
+        id: "imp_" + norm(nm).slice(0, 24),
+        name: nm,
+        abbr: (ab && !/^-?\d+$/.test(ab) ? ab : nm.split(/\s+/).map(x => x[0]).join("")).slice(0, 5).toUpperCase(),
+        reputation: Number.isFinite(num(r[pop])) ? clamp(Math.round(num(r[pop]) * scale), 5, 98) : 50,
+        style: style && !/^-?\d+$/.test(String(r[style] ?? "")) ? String(r[style]).trim() : "Mixte"
+      };
+    });
+  }
+
+  function convertTitles(table) {
+    if (!table) return [];
+    const name = findCol(table.columns, ["name", "titlename", "beltname"]);
+    const prestige = findCol(table.columns, ["prestige", "importance", "level", "rank"]);
+    const holder = findCol(table.columns, ["holder", "champion", "currentchampion", "holdername"]);
+    if (!name) return [];
+    return table.rows.filter(r => String(r[name] ?? "").trim()).map(r => ({
+      name: String(r[name]).trim(),
+      prestige: Number.isFinite(num(r[prestige])) ? clamp(Math.round(num(r[prestige]) * (num(r[prestige]) <= 10 ? 10 : 1)), 10, 100) : 70,
+      holderName: holder && !/^-?\d+$/.test(String(r[holder] ?? "")) ? String(r[holder] ?? "").trim() : ""
+    }));
+  }
+
+  /**
+   * Construit la base à injecter dans app.js (applyImportedDatabase).
+   * cfg : { name, workerTable, mapping, companyTable, titleTable, contractTable, companyId, rosterSize, maxTotal, refYear, startDate }
+   */
+  function buildDatabase(db, cfg) {
+    const warnings = [];
+    const wt = db.tables[cfg.workerTable];
+    if (!wt) throw new Error("Choisis une table de talents.");
+    if (!cfg.mapping.ringName) throw new Error("Choisis la colonne du nom des catcheurs.");
+    let workers = convertWorkers(wt.rows, cfg.mapping, { refYear: cfg.refYear });
+    if (!workers.length) throw new Error("Aucun talent lisible dans cette table.");
+    if (!cfg.mapping.inRing.length) warnings.push("Aucune colonne de compétences in-ring détectée : stats par défaut utilisées.");
+
+    const companies = convertCompanies(cfg.companyTable ? db.tables[cfg.companyTable] : null);
+    const titles = convertTitles(cfg.titleTable ? db.tables[cfg.titleTable] : null);
+
+    // Roster : membres de la compagnie choisie (via la table de contrats), sinon les meilleurs
+    let rosterSet = new Set();
+    const ct = cfg.contractTable ? db.tables[cfg.contractTable] : null;
+    if (ct && cfg.companyId !== undefined && cfg.companyId !== "") {
+      const wc = findCol(ct.columns, ["workeruid", "workerid", "worker", "wrestlerid"]);
+      const cc = findCol(ct.columns, ["companyuid", "companyid", "company", "promotionid", "promotion"]);
+      if (wc && cc) ct.rows.forEach(r => { if (String(r[cc]) === String(cfg.companyId)) rosterSet.add(String(r[wc])); });
+    }
+    const ranked = workers.slice().sort((a, b) => overallOf(b) - overallOf(a));
+    let roster = rosterSet.size ? workers.filter(w => rosterSet.has(String(w._srcId))) : [];
+    if (rosterSet.size && !roster.length) warnings.push("La compagnie choisie n'a aucun talent reconnu (identifiants différents) : roster = meilleurs talents.");
+    if (!roster.length) roster = ranked.slice(0, cfg.rosterSize || 12);
+    roster = roster.sort((a, b) => overallOf(b) - overallOf(a)).slice(0, Math.max(cfg.rosterSize || 12, 12) * 2);
+
+    const rosterNames = new Set(roster.map(w => w.ringName));
+    const max = cfg.maxTotal || 300;
+    const free = ranked.filter(w => !rosterNames.has(w.ringName)).slice(0, Math.max(0, max - roster.length));
+
+    const Eng = getEngine();
+    const strip = w => { const o = { ...w }; delete o._srcId; return o; };
+    const starterRoster = roster.map(w => {
+      const o = strip(w);
+      const pay = o.askingPay || 250000;
+      o.contract = { type: "exclusive", pay, weeksLeft: 26 + Math.floor((overallOf(w) % 5) * 6) };
+      return o;
+    });
+    // Un Road Agent au moins : le meilleur en psychologie parmi les plus âgés
+    const agent = starterRoster.filter(w => w.age >= 38).sort((a, b) => b.psychology - a.psychology)[0];
+    if (agent) agent.role = "Road Agent";
+
+    const rivals = companies
+      .filter(c => !(cfg.companyId !== undefined && cfg.companyId !== "" && String(c._srcId) === String(cfg.companyId)))
+      .sort((a, b) => b.reputation - a.reputation).slice(0, 6)
+      .map(({ _srcId, ...c }) => c);
+
+    return {
+      db: {
+        meta: { name: cfg.name || "Base importée", author: "Import", description: "Importée depuis un fichier PWS / TEW" },
+        startDate: cfg.startDate,
+        rivalPromotions: rivals,
+        starterRoster,
+        freeAgents: free.map(strip),
+        starterTitles: titles.slice(0, 8)
+      },
+      report: { workers: workers.length, roster: starterRoster.length, freeAgents: free.length, rivals: rivals.length, titles: Math.min(titles.length, 8), warnings }
+    };
+  }
+
+  /** Résumé du schéma (noms de tables/colonnes seulement, sans données) pour diagnostic. */
+  function schemaSummary(db) {
+    return Object.entries(db.tables).map(([n, t]) => `${n} (${t.rows.length} lignes): ${t.columns.join(", ")}`).join("\n");
+  }
+
+  const api = { sniff, readDatabase, guessTables, detectWorkerMapping, convertWorkers, convertCompanies, convertTitles, buildDatabase, schemaSummary, tablesFromJSON, tablesFromCSV, norm };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.PWSImporter = api;
+})(typeof window !== "undefined" ? window : globalThis);

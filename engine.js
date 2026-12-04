@@ -556,7 +556,7 @@
   function previewSegment(ctx) {
     const seg = ctx.seg;
     const get = id => ctx.wrestlers.find(w => w.id === id);
-    const ids = seg.kind === "promo" ? [seg.w1, seg.w2] :
+    const ids = seg.kind === "promo" || seg.kind === "angle" ? [seg.w1, seg.w2] :
       seg.matchType === "triple" ? [seg.w1, seg.w2, seg.w3] :
       seg.matchType === "tag" ? [seg.w1, seg.w2, seg.w3, seg.w4] : [seg.w1, seg.w2];
     const ws = ids.map(get).filter(Boolean);
@@ -565,7 +565,7 @@
     const title = (ctx.titles || []).find(t => t.id === seg.titleId);
     const mt = (ctx.matchTypes || []).find(m => m.id === seg.matchType);
     let rating;
-    if (seg.kind === "promo") {
+    if (seg.kind === "promo" || seg.kind === "angle") {
       rating = avg(ws.map(w => (w.mic ?? 60) * 0.55 + (w.charisma ?? 60) * 0.45)) + alignmentBonus(ws);
     } else {
       rating = avg(ws.map(skillOf)) + styleSynergy(ws) + alignmentBonus(ws) + (mt ? mt.prestigeBonus || 0 : 0) +
