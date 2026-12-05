@@ -267,3 +267,14 @@ select,input,textarea{max-width:100%;min-width:0;text-overflow:ellipsis}
 dialog{max-width:100vw;overflow-x:hidden}
 .panel p,.insight,.muted,.card-main small{overflow-wrap:anywhere}
 table{max-width:100%;display:block;overflow-x:auto}
+
+.adv-opts{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:8px 0;background:var(--panel)}
+.adv-opts summary{cursor:pointer;font-weight:700;font-size:13px;padding:4px 0}
+.note-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.note-chips .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-size:12px;background:var(--panel2)}
+#universeTabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#universeTabs::-webkit-scrollbar{display:none}
+#universeTabs .seg{flex:0 0 auto;white-space:nowrap;overflow-wrap:normal;word-break:keep-all;padding-left:12px;padding-right:12px}
+.segmented .seg,.bottom-nav button{overflow-wrap:normal}
+.card-main small{display:block}
+.mail.unread strong::before{content:"● ";color:var(--red)}

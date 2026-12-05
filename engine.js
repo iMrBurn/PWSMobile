@@ -201,6 +201,48 @@
     return [intro].concat(beats.sort((a, b) => a.t - b.t));
   }
 
+
+  // ---- Options de booking avancées (finishs, notes de match, objectif, staff)
+  const FINISHES = {
+    clean: { label: "Propre (tombé / soumission)", adj: 2 },
+    unique: { label: "Original (spot mémorable)", adj: 3 },
+    cheap: { label: "Tricherie (rouler dans les cordes…)", adj: -1 },
+    distraction: { label: "Distraction / Intervention", adj: -2 },
+    countout: { label: "Décompte à l'extérieur", adj: -4 },
+    dq: { label: "Disqualification", adj: -6 },
+    draw: { label: "Match nul / sans décision", adj: -5 },
+    promo: { label: "Segment verbal", adj: 0 }
+  };
+  const MATCH_NOTES = {
+    chaotic: { label: "Match chaotique", risk: 0.04, text: "Ambiance désordonnée, le public s'enflamme." },
+    relax: { label: "Match posé", risk: -0.03, text: "Rythme tranquille, on ménage les corps." },
+    entrance: { label: "Entrée élaborée", cost: 800000, text: "Entrée spectaculaire (coûte 8 000 €)." },
+    interference: { label: "Interférence prévue", text: "Un tiers s'invite dans le match." },
+    spot: { label: "Spot majeur", risk: 0.1, text: "Un moment-clé risqué est préparé." }
+  };
+  const finishAdj = f => (FINISHES[f] || FINISHES.clean).adj;
+  /** Effets cumulés des options d'un segment : { rating, cost, risk, tags[] }. */
+  function segmentFx(seg, ws, ctx) {
+    ctx = ctx || {};
+    const fx = { rating: 0, cost: 0, risk: 0, tags: [] };
+    const notes = seg.notes || [];
+    const heels = ws.filter(w => w.alignment === "Heel").length;
+    const brawl = ws.filter(w => /brawl|hardcore|strong|power/i.test(w.style || "")).length;
+    notes.forEach(n => {
+      const d = MATCH_NOTES[n]; if (!d) return;
+      fx.risk += d.risk || 0; fx.cost += d.cost || 0; fx.tags.push(d.label);
+      if (n === "chaotic") fx.rating += brawl >= ws.length / 2 ? 4 : 1;
+      if (n === "relax") fx.rating += ws.length && ws.reduce((a, w) => a + (w.fatigue || 0), 0) / ws.length > 40 ? 2 : -1;
+      if (n === "entrance") fx.rating += ctx.isMain ? 3 : 1;
+      if (n === "interference") fx.rating += heels ? 2 : -2;
+      if (n === "spot") fx.rating += ws.length && ws.reduce((a, w) => a + (w.inRing ?? 60), 0) / ws.length >= 70 ? 5 : 1;
+    });
+    const staff = ctx.staff || [];
+    if (ctx.referee) { fx.rating += clamp(Math.round(((ctx.referee.psychology ?? 60) - 60) * 0.05), -2, 2); fx.risk -= 0.01; fx.tags.push("Arbitre : " + ctx.referee.ringName); }
+    if (staff.length) { const m = staff.reduce((a, w) => a + ((w.mic ?? 60) + (w.charisma ?? 60)) / 2, 0) / staff.length; fx.rating += clamp(Math.round((m - 60) * 0.06), -2, 3); fx.tags.push("Commentaire : " + staff.map(w => w.ringName).join(" & ")); }
+    return fx;
+  }
+
   function simulateMatch(o) {
     const rng = o.rng || Math.random;
     const sides = o.sides;
@@ -231,7 +273,7 @@
 
     // Accident / botch : plus probable si fatigue élevée ou stipulation extrême
     const avgFatigue = avg(all.map(w => w.fatigue || 0));
-    const botchChance = 0.03 + (mt.injuryRisk || 5) / 400 + avgFatigue / 1000;
+    const botchChance = Math.max(0.005, 0.03 + (mt.injuryRisk || 5) / 400 + avgFatigue / 1000 + (o.riskBoost || 0));
     const botch = rng() < botchChance;
     const botchPenalty = botch ? 6 + Math.floor(rng() * 6) : 0;
 
@@ -240,13 +282,13 @@
     const magic = rng() < magicChance;
     const magicBonus = magic ? 4 + Math.floor(rng() * 5) : 0;
 
-    const finishAdj = o.finish === "dq" ? -6 : o.finish === "distraction" ? -2 : 2;
+    const finAdj = finishAdj(o.finish);
     const variance = Math.floor(rng() * 11) - 5;
 
     const rating = clamp(
       Math.round(
         shape(skill + extBonus + chem + (mt.prestigeBonus || 0) + synergy + align +
-          finishAdj + variance + magicBonus - gasPenalty - botchPenalty)
+          finAdj + variance + magicBonus - gasPenalty - botchPenalty)
       ),
       15,
       100
@@ -328,6 +370,12 @@
       winnerNames = names(ws);
       if (o.finish === "dq") {
         finishText = `Disqualification ! ${names(sides[o.winnerSide === 0 ? 1 : 0])} perd par DQ — ${winnerNames} l'emporte.`;
+      } else if (o.finish === "countout") {
+        finishText = `${names(sides[o.winnerSide === 0 ? 1 : 0])} reste dehors trop longtemps : décompte à l'extérieur, ${winnerNames} l'emporte.`;
+      } else if (o.finish === "cheap") {
+        finishText = `${lead.ringName} triche (pieds dans les cordes) et marque un tombé discutable. ${winnerNames} l'emporte !`;
+      } else if (o.finish === "unique") {
+        finishText = `${lead.ringName} conclut par un enchaînement inattendu, le public se lève. ${winnerNames} l'emporte !`;
       } else if (o.finish === "distraction") {
         finishText = `Une distraction en dehors du ring… ${lead.ringName} en profite et l'emporte.`;
       } else if (big) {
@@ -760,11 +808,12 @@
       rating = avg(ws.map(w => (w.mic ?? 60) * 0.55 + (w.charisma ?? 60) * 0.45)) + alignmentBonus(ws);
     } else {
       rating = avg(ws.map(skillOf)) + styleSynergy(ws) + alignmentBonus(ws) + (mt ? mt.prestigeBonus || 0 : 0) +
-        (seg.finish === "dq" ? -6 : seg.finish === "distraction" ? -2 : 2) -
+        finishAdj(seg.finish) -
         avg(ws.map(w => (w.fatigue || 0) * 0.12));
     }
     if (riv) rating += riv.heat * 0.08 + rivalryStage(riv.heat).bonus;
     if (title) rating += (title.prestige || 50) * 0.1;
+    if (ctx.fx) rating += ctx.fx.rating;
     rating = clamp(Math.round(shape(rating)), 15, 100);
     const stars = starsFromRating(rating);
     return { rating, stars, starsLabel: starsLabel(stars) };
@@ -895,7 +944,7 @@
     return out;
   }
 
-  const api = { showEconomy, ARC_TYPES, newArc, arcStepSeg, arcAdvance, layoutOf, segSides, segIds, winnerIndex, mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
+  const api = { showEconomy, ARC_TYPES, newArc, arcStepSeg, arcAdvance, layoutOf, segSides, segIds, winnerIndex, mulberry32, simulateMatch, simulatePromo, weeklyProgression, rivalryStage, rivalryWeeklyDecay, starsFromRating, starsLabel, crowdLabel, skillOf, styleKey, ovr, suggestStorylines, autoBookCard, previewSegment, analyzeCard, FINISHES, MATCH_NOTES, segmentFx, generateSponsorOffers, contractAsk, negotiateContract, generateFreeAgent, rivalPoachOffers };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.PWSEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

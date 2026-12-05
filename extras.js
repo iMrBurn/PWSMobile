@@ -397,7 +397,16 @@ function renderBookingExtras(show) {
   }).join("");
   const warns = EX.analyzeCard({ card, matchTypes: state.matchTypes, wrestlers: state.wrestlers, titles: state.titles, rivalries: state.rivalries, promises: state.promises, week: state.week });
   const ICON = { warn: "⚠️", tip: "💡", good: "✅" };
+  const booked = new Set(card.flatMap(c => PWSEngine.segIds(c, state.matchTypes)).concat(card.flatMap(c => [c.refereeId, c.announcerId]).filter(Boolean)));
+  const alerts = [];
+  booked.forEach(id => {
+    const w = state.wrestlers.find(x => x.id === id); if (!w) return;
+    if ((w.morale ?? 80) < 40) alerts.push({ level: "warn", text: `${w.ringName} est mécontent (moral ${w.morale}%) : risque de prestation molle ou de départ.` });
+    if ((w.fatigue || 0) >= 70) alerts.push({ level: "warn", text: `${w.ringName} est épuisé (fatigue ${w.fatigue}%) : risque de blessure.` });
+    if ((w.injuryWeeks || 0) > 0) alerts.push({ level: "warn", text: `${w.ringName} est blessé (${w.injuryWeeks} sem.) mais booké.` });
+  });
   box.innerHTML = `
+    ${alerts.length ? `<div class="insights">${alerts.slice(0, 6).map(w => `<div class="insight insight-warn">⚠️ ${escapeHTML(w.text)}</div>`).join("")}</div>` : ""}
     <h3>Analyse du booker</h3>
     <p class="muted" style="margin:0 0 8px">Notes estimées (hors aléatoire)</p>
     ${lines}
@@ -626,6 +635,7 @@ function renderMgmtExtras() {
 function extrasWeeklyTick() {
   ensureExtrasState();
   if (typeof lifeWeeklyTick === "function") lifeWeeklyTick();
+  if (typeof leagueWeeklyTick === "function") leagueWeeklyTick();
   {
     // pression du diffuseur : audience / qualité des shows TV
     const tv = getActiveBroadcaster();
@@ -854,6 +864,7 @@ function renderExtras() {
   if (ts) ts.value = state.ui.theme;
   renderNews();
   renderMgmtExtras();
+  if (typeof leagueRender === "function") leagueRender();
   if (!document.getElementById("utab-story").classList.contains("hidden")) renderStorylines();
   if (!state.ui.tutorialDone && !_tutorialScheduled) {
     _tutorialScheduled = true;

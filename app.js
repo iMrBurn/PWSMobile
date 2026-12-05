@@ -482,8 +482,22 @@ function renderRoster() {
     if (filter === "injured") return (w.injuryWeeks || 0) > 0;
     if (filter === "expiring") return (w.contract?.weeksLeft ?? 99) <= 4;
     if (filter.startsWith("brand:")) return (w.brand || "") === filter.slice(6);
+    if (filter === "unhappy") return (w.morale ?? 80) < 50;
+    if (filter === "tired") return (w.fatigue || 0) >= 50;
+    if (filter === "rookie") return (w.age || 30) <= 25;
+    if (filter === "vets") return (w.age || 30) >= 38;
+    if (filter === "Female" || filter === "Male") return (w.gender || "Male") === filter;
     return true;
   });
+  const sortKey = document.getElementById("rosterSort") ? document.getElementById("rosterSort").value : "name";
+  const sorters = {
+    name: byName, ovr: (x, y) => overallOf(y) - overallOf(x),
+    push: (x, y) => (+y.push || 0) - (+x.push || 0) || byName(x, y),
+    morale: (x, y) => (x.morale ?? 80) - (y.morale ?? 80), fatigue: (x, y) => (y.fatigue || 0) - (x.fatigue || 0),
+    momentum: (x, y) => (y.momentum ?? 50) - (x.momentum ?? 50), pop: (x, y) => (y.popularity || 0) - (x.popularity || 0),
+    age: (x, y) => (y.age || 0) - (x.age || 0)
+  };
+  rows.sort(sorters[sortKey] || byName);
 
   if (!rows.length) {
     list.innerHTML = `<div class="empty-card">Aucun talent trouvé.</div>`;
@@ -619,6 +633,7 @@ function openWrestlerForm(w = null) {
 
 document.getElementById("rosterSearch").addEventListener("input", renderRoster);
 document.getElementById("rosterFilter").addEventListener("change", renderRoster);
+document.getElementById("rosterSort").addEventListener("change", renderRoster);
 document.getElementById("addWrestlerBtn").onclick = () => openWrestlerForm(null);
 
 document.querySelectorAll('input[type="range"]').forEach(r => {
@@ -987,9 +1002,37 @@ document.getElementById("multiAuto").onclick = () => {
   multiPick = segAvailable().slice(0, Math.min(cfg.max, segAvailable().length)).map(w => w.id);
   renderMulti();
 };
+
+function segOptsFrom(f) {
+  const notes = [...document.querySelectorAll("#segNotes input:checked")].map(i => i.value);
+  const p = String(f.get("purpose") || "");
+  const purpose = p ? { kind: p.split(":")[0], id: p.split(":")[1] } : null;
+  return { notes, purpose, refereeId: f.get("refereeId") || "", announcerId: f.get("announcerId") || "" };
+}
+/** Effets des options avancées d'un segment (note, coût, risque). */
+function segFxFor(seg, isMain) {
+  const get = id => state.wrestlers.find(w => w.id === id);
+  const mt = state.matchTypes.find(m => m.id === seg.matchType);
+  const ids = seg.kind === "match" ? PWSEngine.segIds(seg, state.matchTypes) : [seg.w1, seg.w2];
+  const ws = ids.map(get).filter(Boolean);
+  return PWSEngine.segmentFx(seg, ws, { isMain, referee: get(seg.refereeId), staff: [get(seg.announcerId)].filter(Boolean) });
+}
+function fillSegOptions() {
+  document.getElementById("segFinish").innerHTML = Object.entries(PWSEngine.FINISHES).filter(([k]) => k !== "promo" || true).map(([k, v]) => `<option value="${k}">${escapeHTML(v.label)}</option>`).join("");
+  const all = state.wrestlers.slice().sort(byName);
+  document.getElementById("segReferee").innerHTML = `<option value="">Aucun / automatique</option>` + all.map(w => `<option value="${w.id}">${escapeHTML(w.ringName)}</option>`).join("");
+  document.getElementById("segAnnouncer").innerHTML = `<option value="">Aucun</option>` + all.map(w => `<option value="${w.id}">${escapeHTML(w.ringName)}</option>`).join("");
+  document.getElementById("segNotes").innerHTML = Object.entries(PWSEngine.MATCH_NOTES).map(([k, v]) => `<label class="chip"><input type="checkbox" value="${k}"> ${escapeHTML(v.label)}${v.cost ? " · " + euro(v.cost) : ""}</label>`).join("");
+}
+function refreshPurposeOptions() {
+  const sel = document.getElementById("segPurpose"); const cur = sel.value;
+  const ids = PWSEngine.segIds(segDraft(), state.matchTypes).filter(Boolean);
+  sel.innerHTML = `<option value="">Aucun objectif particulier</option>` + ids.flatMap(id => [`<option value="look:${id}">Faire briller ${escapeHTML(wName(id))}</option>`, `<option value="emb:${id}">Humilier ${escapeHTML(wName(id))}</option>`]).join("");
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
 function segDraft() {
   const f = new FormData(document.getElementById("segmentForm"));
-  const seg = { kind: f.get("kind"), matchType: f.get("matchType"), duration: +f.get("duration"), w1: f.get("w1"), w2: f.get("w2"), w3: f.get("w3"), w4: f.get("w4"), finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId") };
+  const seg = { kind: f.get("kind"), matchType: f.get("matchType"), duration: +f.get("duration"), w1: f.get("w1"), w2: f.get("w2"), w3: f.get("w3"), w4: f.get("w4"), finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId"), ...segOptsFrom(f) };
   const mt = state.matchTypes.find(m => m.id === seg.matchType);
   if (seg.kind === "match" && PWSEngine.layoutOf(mt) === "multi") seg.pids = multiPick.slice();
   return seg;
@@ -1000,9 +1043,11 @@ function updateSegPreview() {
   const seg = segDraft();
   const ids = PWSEngine.segIds(seg, state.matchTypes);
   if (!ids.length || (seg.kind === "match" && new Set(ids).size < 2)) { el.textContent = "Note estimée : —"; return; }
-  const p = PWSEngine.previewSegment({ seg, wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, matchTypes: state.matchTypes });
+  refreshPurposeOptions();
+  const fx = segFxFor(seg, false);
+  const p = PWSEngine.previewSegment({ seg, wrestlers: state.wrestlers, rivalries: state.rivalries, titles: state.titles, matchTypes: state.matchTypes, fx });
   const bonus = (typeof relationBonus === "function" && seg.kind === "match" ? relationBonus(PWSEngine.segSides(seg, state.matchTypes.find(m => m.id === seg.matchType))) : 0);
-  el.innerHTML = `Note estimée : <strong class="stars">${p.starsLabel}</strong> (${p.rating}/100)${bonus ? ` · relations ${bonus > 0 ? "+" : ""}${bonus}` : ""}`;
+  el.innerHTML = `Note estimée : <strong class="stars">${p.starsLabel}</strong> (${p.rating}/100)${bonus ? ` · relations ${bonus > 0 ? "+" : ""}${bonus}` : ""}${fx.rating ? ` · options ${fx.rating > 0 ? "+" : ""}${fx.rating}` : ""}${fx.cost ? ` · coût ${euro(fx.cost)}` : ""}`;
 }
 ["change", "input", "click"].forEach(ev => document.getElementById("segmentForm").addEventListener(ev, () => setTimeout(updateSegPreview, 0)));
 
@@ -1016,6 +1061,7 @@ document.getElementById("addSegmentBtn").onclick = () => {
   const form = document.getElementById("segmentForm");
   form.reset();
 
+  fillSegOptions();
   document.getElementById("segMatchType").innerHTML = state.matchTypes.map(m => `<option value="${m.id}">${escapeHTML(m.name)}</option>`).join("");
 
   ["segW1", "segW2", "segW3", "segW4"].forEach((id, i) => {
@@ -1051,7 +1097,7 @@ document.getElementById("segmentForm").addEventListener("submit", e => {
     id: crypto.randomUUID(), kind: f.get("kind"), matchType: f.get("matchType"),
     duration: +f.get("duration"), w1: f.get("w1"), w2: f.get("w2"), w3: f.get("w3"), w4: f.get("w4"),
     roadAgentId: f.get("roadAgentId"), winnerSide: f.get("winnerSide"),
-    finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId"), angleId: f.get("angleId") || ""
+    finish: f.get("finish"), titleId: f.get("titleId"), rivalryId: f.get("rivalryId"), angleId: f.get("angleId") || "", ...segOptsFrom(f)
   };
   const mtSel = state.matchTypes.find(m => m.id === seg.matchType);
   if (seg.kind === "match" && PWSEngine.layoutOf(mtSel) === "multi") {
@@ -1105,7 +1151,10 @@ document.getElementById("runShowBtn").onclick = () => {
     const bonusAgent = raObj ? Math.round((raObj.psychology - 60) * 0.2) : 0;
     const sideGroups = seg.kind === "match" ? sideIds : [[seg.w1, seg.w2]];
     const bonusLife = (typeof relationBonus === "function" ? relationBonus(seg.kind === "match" ? sideIds : [[seg.w1], [seg.w2]]) : 0) + (seg.kind === "match" && typeof teamBonus === "function" ? teamBonus(sideGroups) : 0);
-    const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent + bonusLife;
+    const fx = segFxFor(seg, isMainEvent);
+    const extBonus = bonusMomentum + bonusTitle + bonusRivalry + bonusAgent + bonusLife + fx.rating;
+    const popBefore = new Map(participants.map(w => [w.id, [w.popularity || 40, w.momentum ?? 50]]));
+    if (fx.cost) addFinanceEntry(`Entrée élaborée — ${formatSegmentTitle(seg)}`.slice(0, 60), -fx.cost);
 
     let sim;
     if (seg.kind === "promo" || seg.kind === "angle") {
@@ -1115,7 +1164,7 @@ document.getElementById("runShowBtn").onclick = () => {
       const winnerIdx = PWSEngine.winnerIndex(seg, sideObjs.length);
       sim = PWSEngine.simulateMatch({
         sides: sideObjs, winnerSide: winnerIdx, finish: seg.finish, duration: seg.duration,
-        matchType: mtObj, bonus: extBonus, chemistry: chemBonus, titleBonus: titleObj ? 4 : 0
+        matchType: mtObj, bonus: extBonus, chemistry: chemBonus, titleBonus: titleObj ? 4 : 0, riskBoost: fx.risk
       });
     }
     const segRating = sim.rating;
@@ -1197,6 +1246,7 @@ document.getElementById("runShowBtn").onclick = () => {
               showName: show.name
             });
             titleMatchEntry.changedHands = true;
+            if (typeof leagueTitleChanged === "function") leagueTitleChanged();
             if (typeof pushNews === "function") pushNews(`🏆 ${titleHolderLabel(titleObj)} remporte${titleObj.tag ? "nt" : ""} ${titleObj.name} !`);
           }
         }
@@ -1214,6 +1264,15 @@ document.getElementById("runShowBtn").onclick = () => {
       });
     }
 
+    if (seg.purpose && popBefore.has(seg.purpose.id)) {
+      const tw = state.wrestlers.find(x => x.id === seg.purpose.id), [p0, m0] = popBefore.get(seg.purpose.id);
+      if (tw) {
+        const dp = tw.popularity - p0, dm = tw.momentum - m0;
+        const adj = d => seg.purpose.kind === "look" ? (d > 0 ? d * 2 : d / 2) : (d < 0 ? d * 2 : 0);
+        tw.popularity = Math.max(1, Math.min(100, Math.round(p0 + adj(dp) + (seg.purpose.kind === "emb" ? -1 : 1))));
+        tw.momentum = Math.max(0, Math.min(100, Math.round(m0 + adj(dm))));
+      }
+    }
     if (rivObj) {
       rivObj.heat = Math.min(100, rivObj.heat + (segRating >= 70 ? 14 : 9));
       rivObj.lastBookedWeek = state.week;
@@ -1236,6 +1295,7 @@ document.getElementById("runShowBtn").onclick = () => {
       }
     });
 
+    if (typeof leagueAfterSegment === "function") leagueAfterSegment(seg, winnerIds);
     if (seg.arcId && Array.isArray(state.arcs)) {
       const arc = state.arcs.find(x => x.id === seg.arcId);
       if (arc && arc.status === "active") {
@@ -1299,6 +1359,7 @@ document.getElementById("runShowBtn").onclick = () => {
   show.status = "Terminé";
   show.result = { rating: finalRating, attendance, net, viewers: eco.viewers, ppvBuys: eco.ppvBuys, merch: eco.merchIncome, ticket: eco.ticketIncome, ppvIncome: eco.ppvIncome };
   state.lastShowRating = finalRating;
+  if (typeof leagueAfterShow === "function") leagueAfterShow(finalRating);
   if (typeof pushNews === "function") pushNews(`${show.name} : note ${finalRating}/100, ${attendance} spectateurs, ${euro(net)}.`);
   if (typeof openShowReport === "function") openShowReport({ showName: show.name, eco, rating: finalRating, attendance, capacity: show.capacity, net, repDelta: state.promotion.reputation - repBefore, segs: segReports });
 
