@@ -86,6 +86,22 @@
           <option value="champ">Champions</option>
           <option value="injured">Blessés</option>
           <option value="expiring">Contrat &lt; 4s</option>
+          <option value="unhappy">Mécontents (moral bas)</option>
+          <option value="tired">Fatigués</option>
+          <option value="rookie">Jeunes espoirs (≤ 25 ans)</option>
+          <option value="vets">Vétérans (≥ 38 ans)</option>
+          <option value="Female">Femmes</option>
+          <option value="Male">Hommes</option>
+        </select>
+        <select id="rosterSort" class="compact-select" aria-label="Trier">
+          <option value="name">A → Z</option>
+          <option value="ovr">Niveau</option>
+          <option value="push">Push</option>
+          <option value="morale">Moral (bas d'abord)</option>
+          <option value="fatigue">Fatigue</option>
+          <option value="momentum">Momentum</option>
+          <option value="pop">Popularité</option>
+          <option value="age">Âge</option>
         </select>
       </div>
       <div id="rosterList" class="list"></div>
@@ -395,18 +411,24 @@
           </select>
         </label>
         <label>Finition
-          <select name="finish">
-            <option value="clean">Clean (Tombé / Soumission)</option>
-            <option value="distraction">Distraction / Intervention</option>
-            <option value="dq">Disqualification</option>
-            <option value="promo">Segment verbal</option>
-          </select>
+          <select name="finish" id="segFinish"></select>
         </label>
       </div>
       <div class="two-col">
         <label>Titre en jeu<select name="titleId" id="segTitle"></select></label>
         <label>Rivalité liée<select name="rivalryId" id="segRivalry"></select></label>
       </div>
+      <details class="adv-opts">
+        <summary>Options avancées : objectif, notes, staff</summary>
+        <label>Objectif du match
+          <select name="purpose" id="segPurpose"><option value="">Aucun objectif particulier</option></select>
+        </label>
+        <div class="note-chips" id="segNotes"></div>
+        <div class="two-col">
+          <label>Arbitre<select name="refereeId" id="segReferee"></select></label>
+          <label>Commentateur<select name="announcerId" id="segAnnouncer"></select></label>
+        </div>
+      </details>
       <button class="primary-btn full" type="submit">Ajouter à la carte</button>
     </form>
   </dialog>
@@ -504,6 +526,7 @@
   <script src="app.js"></script>
   <script src="images.js"></script>
   <script src="life.js"></script>
+  <script src="league.js"></script>
   <script src="extras.js"></script>
   <script src="importer-ui.js"></script>
 </body>

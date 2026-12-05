@@ -134,3 +134,17 @@ console.log("OK", r.starsLabel, r.rating, "\n" + r.beats.map(b => b.t + "' " + b
   assert(tt.some(s => s.titleId === "TT" && s.matchType === "tag"), "défense du titre par équipes bookée");
   console.log("OK arcs & titres tag");
 }
+// --- options de booking avancées
+{
+  const E = require("../engine.js");
+  const ws = [{ id: "a", alignment: "Heel", style: "Brawler", inRing: 80, fatigue: 0 }, { id: "b", alignment: "Face", style: "Brawler", inRing: 80, fatigue: 0 }];
+  const none = E.segmentFx({ notes: [] }, ws, {});
+  const full = E.segmentFx({ notes: ["chaotic", "spot", "entrance", "interference"] }, ws, { isMain: true, referee: { ringName: "R", psychology: 90 }, staff: [{ ringName: "C", mic: 90, charisma: 90 }] });
+  assert.strictEqual(none.rating, 0);
+  assert(full.rating > 8 && full.cost === 800000 && full.risk > 0.1, "options cumulées : " + JSON.stringify(full));
+  assert(E.FINISHES.dq.adj < E.FINISHES.clean.adj && E.FINISHES.unique.adj > E.FINISHES.clean.adj);
+  const sides = [[ws[0]], [ws[1]]];
+  const a = E.simulateMatch({ sides, winnerSide: 0, finish: "countout", duration: 10, rng: E.mulberry32(5) });
+  assert(/décompte/i.test(a.finishText), a.finishText);
+  console.log("OK options de booking");
+}
